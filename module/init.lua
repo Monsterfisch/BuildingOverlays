@@ -1833,6 +1833,46 @@ end
 -- Enable
 ---------------------------------------------------------------------------------------
 
+-- Granary goods held back to the granary's front corner and the hovered building's health bar
+-- held back to the end of the map (see strips.lua), so no overlay strip goes over them.
+function startup.installOnTop(values, renderCore, stage, patches)
+  local front = scan(strips.AOB_FRONT_PIECE, "where the game finds a granary's front corner")
+  values.TILE_FIELD = core.readInteger(front + 8)
+  values.ROTATION = core.readInteger(scan(strips.AOB_ROTATION, "the map rotation") + 1)
+  local bar = scan(strips.AOB_BAR, "the building health bar") + strips.BAR_CALL_OFFSET
+  local done = scan(strips.AOB_MAP_UNITS_DONE, "where the map is done with its units")
+    + strips.MAP_UNITS_DONE_HOOK
+  local g = {
+    RENDER_CORE = renderCore, GOODS_SIZE = strips.GOODS_SIZE,
+    GOODS = core.allocate(strips.GOODS_SIZE * strips.GOODS_MAX, true), GOODS_COUNT = core.allocate(4, true),
+    BAR = core.allocate(16, true), BAR_ON = core.allocate(4, true),
+    BAR_TARGET = readCallTarget(bar, 0, "the building health bar drawing"),
+  }
+  g.GOODS_REPLAY = assemble(strips.GOODS_REPLAY_SCRIPT, g)
+  local barCall = assemble(strips.BAR_CALL_SCRIPT, { BAR = g.BAR, BAR_ON = g.BAR_ON })
+  local after = values.FLAG_DRAW_HOOK
+  if after == nil then
+    local bytes = {}
+    for offset = 0, strips.MAP_UNITS_DONE_SIZE - 1 do
+      bytes[#bytes + 1] = string.format("0x%02X", core.readByte(done + offset) & 0xFF)
+    end
+    after = assemble(strips.END_TRAMPOLINE_SCRIPT:gsub("ORIGINAL", "db " .. table.concat(bytes, ",")),
+      { RESUME = done + strips.MAP_UNITS_DONE_SIZE })
+  end
+  g.NEXT = after
+  local endDraw = assemble(strips.END_DRAW_SCRIPT, g)
+  local jump = { 0xE9, core.itob(core.getRelativeAddress(done, endDraw, -5)), 0x90, 0x90, 0x90, 0x90, 0x90 }
+  local replaced = false
+  for _, patch in ipairs(patches) do
+    if patch.address == done then
+      patch.code, replaced = jump, true
+    end
+  end
+  if not replaced then stage(done, jump) end
+  stage(bar + 1, { core.itob(core.getRelativeAddress(bar, barCall, -5)) })
+  values.GOODS, values.GOODS_COUNT, values.GOODS_REPLAY = g.GOODS, g.GOODS_COUNT, g.GOODS_REPLAY
+end
+
 function startup.installDrawing(config)
   local patches = {}
   local function stage(address, code)
@@ -1908,6 +1948,22 @@ function startup.installDrawing(config)
   values.MAX_BUILDINGS = MAX_BUILDINGS
   values.ROOF_SHOWN = core.allocate(MAX_BUILDINGS * 4, true)
   values.HIDE_UNITS = setting(config, "drawing", "hide_units") and 1 or 0
+  -- diagnostics: how far units on buildings get in the cover chain, logged every DIAG_EVERY
+  -- frames while any are seen (DIAG: noted, hidden, strips over, snapshots, marked, redrawn, frames)
+  values.DIAG = core.allocate(64, true)
+  values.DIAG_EVERY = 600
+  local diagLines = 0
+  values.DIAG_LUA = luaFunction("the overlay diagnostics", function()
+    local c = {}
+    for k = 0, 9 do c[k] = core.readInteger(values.DIAG + 4 * k); core.writeInteger(values.DIAG + 4 * k, 0) end
+    if diagLines < 5 then
+      diagLines = diagLines + 1
+      log(INFO, string.format("cover diagnostics over %d frames: game pictures to strips %d, pieces with strips %d, "
+        .. "buildings checked for units %d, units marked %d, noted when drawn %d, hidden under roofs %d, "
+        .. "with strips over them %d, snapshots %d, redrawn %d",
+        c[6], c[8], c[7], c[9], c[4], c[0], c[1], c[2], c[3], c[5]))
+    end
+  end)
   local start = scan(AOB_FRAME_START, "the start of the map drawing")
   values.MOUSE_X = core.readInteger(start + FRAME_START_MOUSE_X)
   values.MOUSE_Y = core.readInteger(start + FRAME_START_MOUSE_Y)
@@ -1923,6 +1979,8 @@ function startup.installDrawing(config)
   values.TILE_STRIPS = 0
   values.REMEMBER = 0
   values.CALL_COUNT, values.CALLS_DRAW = core.allocate(4, true), 0
+  values.GOODS, values.GOODS_COUNT, values.GOODS_REPLAY = 0, 0, 0
+  values.GOODS_GM, values.GOODS_SIZE, values.GOODS_MAX = strips.GOODS_GM, strips.GOODS_SIZE, strips.GOODS_MAX
   values.FLAGS_ON_TOP = setting(config, "drawing", "flags_on_top") and 1 or 0
   if setting(config, "drawing", "tile_by_tile") then
     local beforeLayering = #patches
@@ -2040,6 +2098,7 @@ function startup.installDrawing(config)
           local flagDraw = assemble(strips.FLAG_DRAW_SCRIPT:gsub("ORIGINAL", "db " .. table.concat(bytes, ",")), u)
           stage(mapUnitsDone, { 0xE9, core.itob(core.getRelativeAddress(mapUnitsDone, flagDraw, -5)),
             0x90, 0x90, 0x90, 0x90, 0x90 })
+          values.FLAG_DRAW_HOOK = flagDraw
           -- the entity pass: its picture calls go through a stub that holds flags back
           local pass = scan(strips.AOB_ENTITY_PASS, "the map's entity drawing")
           local routines = { [u.PIC_ALPHA] = 7, [u.PIC_BLEND] = 5, [u.PIC_PLAIN] = 4 }
@@ -2074,10 +2133,17 @@ function startup.installDrawing(config)
       end)
       if not sortOk then
         for index = #patches, beforeSorting + 1, -1 do patches[index] = nil end
-        values.CALLS_DRAW, values.MARK_UNITS = 0, 0
+        values.CALLS_DRAW, values.MARK_UNITS, values.FLAG_DRAW_HOOK = 0, 0, nil
         values.MARKED, values.MARK_B = 0, 0
         log(ERROR, "Unit draw ordering for overlays is off.")
         log(WARNING, "units on buildings may show over overlays: " .. tostring(sortProblem))
+      end
+      local beforeOnTop = #patches
+      local onTopOk, onTopProblem = pcall(startup.installOnTop, values, renderCore, stage, patches)
+      if not onTopOk then
+        for index = #patches, beforeOnTop + 1, -1 do patches[index] = nil end
+        values.GOODS = 0
+        log(WARNING, "granary goods and building health bars may show behind overlays: " .. tostring(onTopProblem))
       end
       local tileHook = assemble(strips.TILE_SCRIPT, values)
       stage(piece + strips.TILE_HOOK,
@@ -2092,7 +2158,19 @@ function startup.installDrawing(config)
     end
   end
   local blob = assemble(script, values)
-  stage(tail, { 0xE9, core.itob(core.getRelativeAddress(tail, blob, -5)), 0x90, 0x90 })
+  local entry = blob
+  if values.TILE_STRIPS == 1 and values.GOODS ~= 0 then
+    local ok, result = pcall(assemble, strips.GOODS_TAIL_SCRIPT, {
+      GOODS_COUNT = values.GOODS_COUNT, TYPE_DISP = typeDisplacement, GRANARY = strips.GRANARY,
+      TILE_FIELD = values.TILE_FIELD, ROTATION = values.ROTATION, BUILDINGS = buildings,
+      GOODS_REPLAY = values.GOODS_REPLAY, TAIL_BLOB = blob })
+    if ok then
+      entry = result
+    else
+      log(WARNING, "granary goods are drawn when the map is done: " .. tostring(result))
+    end
+  end
+  stage(tail, { 0xE9, core.itob(core.getRelativeAddress(tail, entry, -5)), 0x90, 0x90 })
   commitPatches(patches)
   state, overlays = drawing, {}
   return tail, renderGm, values
