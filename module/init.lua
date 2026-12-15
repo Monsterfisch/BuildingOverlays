@@ -2161,7 +2161,7 @@ function startup.installDrawing(config)
   local entry = blob
   if values.TILE_STRIPS == 1 and values.GOODS ~= 0 then
     local ok, result = pcall(assemble, strips.GOODS_TAIL_SCRIPT, {
-      GOODS_COUNT = values.GOODS_COUNT, TYPE_DISP = typeDisplacement, GRANARY = strips.GRANARY,
+      GOODS_COUNT = values.GOODS_COUNT, TYPE_DISP = typeDisplacement, GRANARY = strips.GRANARY, ARMORY = strips.ARMORY,
       TILE_FIELD = values.TILE_FIELD, ROTATION = values.ROTATION, BUILDINGS = buildings,
       GOODS_REPLAY = values.GOODS_REPLAY, TAIL_BLOB = blob })
     if ok then

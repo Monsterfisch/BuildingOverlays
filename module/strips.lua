@@ -1724,6 +1724,8 @@ jmp FRAME_RESUME
 -- corner - the piece the game puts the granary's health bar at - over the whole granary and under
 -- whatever stands in front of it. GOODS_GM: anim_goods.
 strips.GOODS_GM, strips.GOODS_SIZE, strips.GOODS_MAX, strips.GRANARY = 0x1C, 32, 512, 19
+-- The armory's weapons too: the game finds its front corner the same way (both are 4x4).
+strips.ARMORY = 11
 strips.AOB_FRONT_PIECE = "8B 54 24 38 33 C9 8D 85 ? ? ? ? 39 50 FC 74"   -- +8: the footprint tiles (+4)
 strips.AOB_ROTATION = "A1 ? ? ? ? 85 C0 75 07 83 F9 0F 74"               -- +1: the map rotation
 -- The hovered building's health bar, drawn by renderGmOverlayBuilding's tail at whatever piece
@@ -1775,13 +1777,16 @@ ret
 ]]
 
 -- At renderGmOverlayBuilding's tail (ebp = the building * size, [esp+0x38] = the tile drawn):
--- a granary's front corner draws its goods, then the overlay tail goes on.
+-- a granary's or armory's front corner draws its goods, then the overlay tail goes on.
 strips.GOODS_TAIL_SCRIPT = [[
 pushad
 cmp dword [GOODS_COUNT],0
 je q_out
 cmp word [ebp+TYPE_DISP],GRANARY
+je q_store
+cmp word [ebp+TYPE_DISP],ARMORY
 jne q_out
+q_store:
 mov edx,[esp+0x58]
 xor ecx,ecx
 q_find:
