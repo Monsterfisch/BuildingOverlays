@@ -864,6 +864,18 @@ local MAX_BUILDINGS = 2048             -- the game has room for 2000
 
 local startup = {}
 
+-- Tile lookup in renderMap: reads buildingLayer, unitLayer, entityLayer and buildingLayer again.
+function startup.findBuildingLayer()
+  local site = scan("33 ED 89 6E 48 0F BF 0C 7D ? ? ? ? 89 4E 18 "
+    .. "0F BF 0C 7D ? ? ? ? 89 4E 20 0F BF 0C 7D ? ? ? ? 89 4E 24 "
+    .. "0F B7 0C 7D ? ? ? ? 33 DB 66 3B CD", "the building layer")
+  local layer = core.readInteger(site + 9) & 0xFFFFFFFF
+  if (core.readInteger(site + 42) & 0xFFFFFFFF) ~= layer then
+    error("the building layer is not the code this module knows", 0)
+  end
+  return layer
+end
+
 function startup.resolveRoofDefaults(buildings)
   local defaults = {}
   local roofField = (buildings + B_ROOF) & 0xFFFFFFFF
@@ -1021,12 +1033,23 @@ local function installSites(tail, renderGm, values, prepareVanillaOverlays)
     values.CUTS = core.allocate(MAX_IMAGES * 16 * 4, true)
     values.LUA_CUT = luaFunction("cutting a game picture", function()
       local image, phase = core.readInteger(values.CUT_IMAGE), core.readInteger(values.CUT_PHASE)
-      local size = core.readInteger(values.DRAW_KIND) == 2 and 1 or 2
-      local cut = strips.cutGame(values, image, phase, store, size)
+      local slot = values.CUTS + (image * 16 + phase) * 4
+      local ok, cut = pcall(function()
+        local size = core.readInteger(values.DRAW_KIND) == 2 and 1 or 2
+        return strips.cutGame(values, image, phase, store, size)
+      end)
+      if not ok then
+        for p = 0, 15 do
+          local s = values.CUTS + (image * 16 + p) * 4
+          if core.readInteger(s) == 0 then core.writeInteger(s, -1) end
+        end
+        log(ERROR, string.format("Cutting game picture %d failed: %s", image, tostring(cut)))
+        return
+      end
       if cut == 0 then
         cut = -1     -- not cuttable: drawn whole from now on (the asm tests for 0 only)
       end
-      core.writeInteger(values.CUTS + (image * 16 + phase) * 4, cut)
+      core.writeInteger(slot, cut)
     end)
   else
     values.CUTS, values.LUA_CUT, values.SX, values.SY, values.REMEMBER_AT = 0, 0, 0, 0, 0
@@ -1747,6 +1770,7 @@ local function flagsOnEdges(values)
   local offset = scan("8B 44 24 04 69 C0 E8 00 00 00 8D 14 08 0F B6 4A 4C 0F B6 42 4E 56 8B 35",
     "the entity draw offset")
   local entities = core.readInteger(scan(strips.AOB_ENTITY_PASS, "the map's entity drawing") + 3) - 0x1A
+  local buildingLayer = startup.findBuildingLayer()
   local updates = {
     scan("A1 ? ? ? ? 69 C0 E8 00 00 00 0F BF 88 ? ? ? ? 0F BF 90 ? ? ? ? 56 0F BF B0", "the flag update"),
     scan("A1 ? ? ? ? 69 C0 E8 00 00 00 0F BF 88 ? ? ? ? 89 88 ? ? ? ? 0F B6 90 ? ? ? ? 83 E2 1F 3B 15",
@@ -1817,7 +1841,7 @@ popad
 mov eax,[CURRENT]
 ret
 ]], { CURRENT = current, ENTITIES = entities, OFFSET = offset, TRANSLATE = values.TRANSLATE,
-    MAX_TILES = 80400, BUILDING_LAYER = (values.MAP_ORIENTATION - 0x55489C + 0x2029B0) & 0xFFFFFFFF,
+    MAX_TILES = 80400, BUILDING_LAYER = buildingLayer,
     MAX_BUILDINGS = MAX_BUILDINGS, BUILDING_SIZE = BUILDING_SIZE, BUILDINGS = values.BUILDINGS,
     B_X = B_X, B_Y = B_Y, B_SIZE = B_SIZE })
   for _, address in ipairs(updates) do
@@ -2044,7 +2068,6 @@ function startup.installDrawing(config)
         u.CALL_COUNT = values.CALL_COUNT
         u.HIDE_BACK = setting(config, "drawing", "back_flag_behind") and 1 or 0
         u.MAX_TILES = 80400
-        u.BUILDING_LAYER = (orientation - 0x55489C + 0x2029B0) & 0xFFFFFFFF
         local mapUnitsDone = 0
         if values.FLAGS_ON_TOP == 1 then
           mapUnitsDone = scan(strips.AOB_MAP_UNITS_DONE, "where the map is done with its units")
@@ -2085,33 +2108,37 @@ function startup.installDrawing(config)
             0x90, 0x90, 0x90, 0x90, 0x90 })
           values.FLAG_DRAW_HOOK = flagDraw
           -- the entity pass: its picture calls go through a stub that holds flags back
-          local pass = scan(strips.AOB_ENTITY_PASS, "the map's entity drawing")
-          local routines = { [u.PIC_ALPHA] = 7, [u.PIC_BLEND] = 5, [u.PIC_PLAIN] = 4 }
-          local hooked = 0
-          local address = pass
-          while address < pass + strips.ENTITY_PASS_SIZE do
-            if (core.readByte(address) & 0xFF) == 0xE8 then
-              local target = (address + 5 + core.readInteger(address + 1)) & 0xFFFFFFFF
-              local args = routines[target]
-              if args ~= nil then
-                local stub = assemble(strips.ENTITY_CALL_SCRIPT, { TARGET = target, ARGS = args,
-                  CALLS = u.CALLS, CALL_COUNT = u.CALL_COUNT, CALL_SIZE = u.CALL_SIZE, CALL_MAX = u.CALL_MAX,
-                  SPRITE_GLOBAL = u.SPRITE_GLOBAL, OWNER_GLOBAL = u.OWNER_GLOBAL, HIDE_BACK = u.HIDE_BACK,
-                  MAX_TILES = u.MAX_TILES, BUILDING_LAYER = u.BUILDING_LAYER, MAX_BUILDINGS = MAX_BUILDINGS,
-                  FRAME = values.FRAME, MARKED = values.MARKED, ENTITIES = core.readInteger(pass + 3) - 0x1A,
-                  ENTITY_SPAN = 3000 * 0xE8, BUILDING_SIZE = BUILDING_SIZE, BUILDINGS = values.BUILDINGS,
-                  B_X = B_X, B_Y = B_Y, B_SIZE = B_SIZE, MAP_ROTATION = values.MAP_ORIENTATION,
-                  BUILDINGS = values.BUILDINGS })
-                stage(address + 1, { bytesOf(stub - (address + 5)) })
-                hooked = hooked + 1
-                address = address + 4
+          local layerOk, buildingLayer = pcall(startup.findBuildingLayer)
+          if not layerOk then
+            log(ERROR, "Keep flag draw ordering for overlays is off: " .. tostring(buildingLayer))
+          else
+            local pass = scan(strips.AOB_ENTITY_PASS, "the map's entity drawing")
+            local routines = { [u.PIC_ALPHA] = 7, [u.PIC_BLEND] = 5, [u.PIC_PLAIN] = 4 }
+            local hooked = 0
+            local address = pass
+            while address < pass + strips.ENTITY_PASS_SIZE do
+              if (core.readByte(address) & 0xFF) == 0xE8 then
+                local target = (address + 5 + core.readInteger(address + 1)) & 0xFFFFFFFF
+                local args = routines[target]
+                if args ~= nil then
+                  local stub = assemble(strips.ENTITY_CALL_SCRIPT, { TARGET = target, ARGS = args,
+                    CALLS = u.CALLS, CALL_COUNT = u.CALL_COUNT, CALL_SIZE = u.CALL_SIZE, CALL_MAX = u.CALL_MAX,
+                    SPRITE_GLOBAL = u.SPRITE_GLOBAL, OWNER_GLOBAL = u.OWNER_GLOBAL, HIDE_BACK = u.HIDE_BACK,
+                    MAX_TILES = u.MAX_TILES, BUILDING_LAYER = buildingLayer, MAX_BUILDINGS = MAX_BUILDINGS,
+                    FRAME = values.FRAME, MARKED = values.MARKED, ENTITIES = core.readInteger(pass + 3) - 0x1A,
+                    ENTITY_SPAN = 3000 * 0xE8, BUILDING_SIZE = BUILDING_SIZE, BUILDINGS = values.BUILDINGS,
+                    B_X = B_X, B_Y = B_Y, B_SIZE = B_SIZE, MAP_ROTATION = values.MAP_ORIENTATION })
+                  stage(address + 1, { bytesOf(stub - (address + 5)) })
+                  hooked = hooked + 1
+                  address = address + 4
+                end
               end
+              address = address + 1
             end
-            address = address + 1
-          end
-          if hooked == 0 then
-            log(ERROR, "Keep flag draw ordering for overlays is off.")
-            log(WARNING, "flags on keeps may still show behind overlays (entity drawing not found)")
+            if hooked == 0 then
+              log(ERROR, "Keep flag draw ordering for overlays is off.")
+              log(WARNING, "flags on keeps may still show behind overlays (entity drawing not found)")
+            end
           end
         end
         core.writeInteger(values.LOG_OFF, values.COVER_UNITS == 1 and 0 or 1)
