@@ -34,6 +34,13 @@ instead, so whatever stands in front covers them. Parts hanging over the sides o
 with its back-most tile. Switched on in the settings ("Let buildings in front cover the
 overlays").
 
+### Buildings cover the troops on and behind them
+
+The game draws a unit a few rows after the building pieces in front of it, so a unit on a tower
+or walking behind it shows over the tower's top. With "Cover troops on and behind buildings"
+switched on (it needs the strips above), the strips that lie over a unit are drawn again on the
+unit's own pixels. Switched off, troops show as the game draws them.
+
 ### Moving overlays in the game
 
 Select any building. Its panel lists its overlays on the left: the plugins', and the game's

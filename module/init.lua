@@ -37,7 +37,8 @@ local MODULE_FOLDERS = { "ucp/modules/building-overlays/" }   -- UCP maps this t
 
 local DEFAULTS = {
   editor = { enabled = false },
-  drawing = { tile_by_tile = false, hide_units = false, flags_on_top = false, back_flag_behind = false },
+  drawing = { tile_by_tile = false, cover_units = false, hide_units = false, flags_on_top = false,
+    back_flag_behind = false },
   mouse = { hover_only = false },
   keep_entrance = { enabled = false },
   flags = { follow_turn = false, on_edges = false },
@@ -1233,7 +1234,6 @@ local function writeEntries(folder, entries)
     log(WARNING, "could not save calibration: " .. tostring(problem))
     return false
   end
-  log(INFO, "saved " .. target)
   return true
 end
 
@@ -1331,7 +1331,6 @@ local function writeCalibration()
   for _, overlay in ipairs(overlays) do
     overlay.x = core.readInteger(overlay.record + R_X)
     overlay.y = core.readInteger(overlay.record + R_Y)
-    log(INFO, formatEntry(overlay))
     if bySource[overlay.source] == nil then
       bySource[overlay.source] = {}
       sources[#sources + 1] = overlay.source
@@ -1444,7 +1443,7 @@ end
 
 ---Wraps the first every-frame item (clicks) and the work status line (drawing) in an item list.
 local function wrapItems(items, originals, wrappers)
-  local item, limit, frameDone, renders = items, 4000, false, 0
+  local item, limit, frameDone = items, 4000, false
   while core.readInteger(item + ITEM_TYPE) ~= TYPE_LAST and limit > 0 do
     local kind = core.readInteger(item + ITEM_TYPE)
     if not frameDone and kind == TYPE_EVERY_FRAME
@@ -1453,13 +1452,10 @@ local function wrapItems(items, originals, wrappers)
       frameDone = true
     elseif kind ~= TYPE_BLOCK and core.readInteger(item + ITEM_RENDER) == originals.render then
       setField(item, ITEM_RENDER, wrappers.render)
-      renders = renders + 1
     end
     item = item + ITEM_SIZE
     limit = limit - 1
   end
-  log(INFO, string.format("panel click item %s, %d status line(s) wrapped",
-    frameDone and "wrapped" or "not found", renders))
 end
 
 local function installPanel(v)
@@ -1948,22 +1944,7 @@ function startup.installDrawing(config)
   values.MAX_BUILDINGS = MAX_BUILDINGS
   values.ROOF_SHOWN = core.allocate(MAX_BUILDINGS * 4, true)
   values.HIDE_UNITS = setting(config, "drawing", "hide_units") and 1 or 0
-  -- diagnostics: how far units on buildings get in the cover chain, logged every DIAG_EVERY
-  -- frames while any are seen (DIAG: noted, hidden, strips over, snapshots, marked, redrawn, frames)
-  values.DIAG = core.allocate(64, true)
-  values.DIAG_EVERY = 600
-  local diagLines = 0
-  values.DIAG_LUA = luaFunction("the overlay diagnostics", function()
-    local c = {}
-    for k = 0, 9 do c[k] = core.readInteger(values.DIAG + 4 * k); core.writeInteger(values.DIAG + 4 * k, 0) end
-    if diagLines < 5 then
-      diagLines = diagLines + 1
-      log(INFO, string.format("cover diagnostics over %d frames: game pictures to strips %d, pieces with strips %d, "
-        .. "buildings checked for units %d, units marked %d, noted when drawn %d, hidden under roofs %d, "
-        .. "with strips over them %d, snapshots %d, redrawn %d",
-        c[6], c[8], c[7], c[9], c[4], c[0], c[1], c[2], c[3], c[5]))
-    end
-  end)
+  values.COVER_UNITS = setting(config, "drawing", "cover_units") and 1 or 0
   local start = scan(AOB_FRAME_START, "the start of the map drawing")
   values.MOUSE_X = core.readInteger(start + FRAME_START_MOUSE_X)
   values.MOUSE_Y = core.readInteger(start + FRAME_START_MOUSE_Y)
@@ -2018,6 +1999,10 @@ function startup.installDrawing(config)
       values.MARK_UNITS = 0
       local beforeSorting = #patches
       local sortOk, sortProblem = pcall(function()
+        if values.COVER_UNITS == 0 and values.HIDE_UNITS == 0 and values.FLAGS_ON_TOP == 0 then
+          values.MARKED, values.MARK_B = 0, 0
+          return
+        end
         local queue = scan("83 C0 FF 83 F8 04 0F 87 ? ? ? ? 56 FF 24 85", "where the map queues a unit")
         local note = scan("83 7C 24 18 FF 75 ? 8B 54 24 14 85 D2 7D", "where the map draws a unit")
         local done = scan("8B 44 24 2C 83 C0 01 3B 44 24 20 89 44 24 2C 0F 8C ? ? ? ? 5F 5E 5D 5B 83 C4 24",
@@ -2129,7 +2114,7 @@ function startup.installDrawing(config)
             log(WARNING, "flags on keeps may still show behind overlays (entity drawing not found)")
           end
         end
-        core.writeInteger(values.LOG_OFF, 0)
+        core.writeInteger(values.LOG_OFF, values.COVER_UNITS == 1 and 0 or 1)
       end)
       if not sortOk then
         for index = #patches, beforeSorting + 1, -1 do patches[index] = nil end
@@ -2143,7 +2128,7 @@ function startup.installDrawing(config)
       if not onTopOk then
         for index = #patches, beforeOnTop + 1, -1 do patches[index] = nil end
         values.GOODS = 0
-        log(WARNING, "granary goods and building health bars may show behind overlays: " .. tostring(onTopProblem))
+        log(ERROR, "Drawing granary and armory goods and the health bar over overlays is off: " .. tostring(onTopProblem))
       end
       local tileHook = assemble(strips.TILE_SCRIPT, values)
       stage(piece + strips.TILE_HOOK,
@@ -2167,7 +2152,7 @@ function startup.installDrawing(config)
     if ok then
       entry = result
     else
-      log(WARNING, "granary goods are drawn when the map is done: " .. tostring(result))
+      log(ERROR, "Drawing granary and armory goods at their front corner is off: " .. tostring(result))
     end
   end
   stage(tail, { 0xE9, core.itob(core.getRelativeAddress(tail, entry, -5)), 0x90, 0x90 })

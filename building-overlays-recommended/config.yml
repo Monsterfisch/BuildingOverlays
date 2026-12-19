@@ -12,6 +12,9 @@ config-sparse:
           tile_by_tile:
             contents:
               suggested-value: true
+          cover_units:
+            contents:
+              suggested-value: true
           flags_on_top:
             contents:
               suggested-value: true

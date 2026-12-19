@@ -332,12 +332,11 @@ ret
 ]]
 
 -- Right after the game drew a piece of a building (esi = the building, ebx = the view, the
--- piece's x in TILE_X). Also with none of this module's own overlays active: the game's own
--- pictures (towers, gates, keeps) are drawn through these strips as well. At its first (back-most) piece of the frame a picture gets the strips no
--- piece covered last frame - the parts hanging over the footprint's sides - so nothing beside
--- the building that is drawn later is painted over. Then every picture noted for this building
--- last frame gets the two strips
--- that lie over this piece's 32 px.
+-- piece's x in TILE_X). The game's own pictures (towers, gates, keeps) go through these strips
+-- too, with or without plugin overlays. At its first (back-most) piece of the frame a picture
+-- gets the strips no piece covered last frame - the parts hanging over the footprint's sides -
+-- so nothing beside the building that is drawn later is painted over. Then every picture noted
+-- for this building last frame gets the two strips that lie over this piece's 32 px.
 strips.TILE_SCRIPT = [[
 pushad
 cmp dword [V_VIEW],0
@@ -353,7 +352,6 @@ mov eax,edx
 and eax,1
 cmp [ebp+eax*4],edx
 jne t_out
-inc dword [DIAG+28]
 call CAMERA
 mov [LOG_B],esi
 mov ecx,MARK_UNITS
@@ -368,7 +366,6 @@ mov [MARK_B],esi
 mov ebx,esi
 imul ebx,ebx,BUILDING_SIZE
 add ebx,BUILDINGS
-inc dword [DIAG+36]
 call MARK_UNITS
 pop ebx
 t_marked:
@@ -667,7 +664,6 @@ mov [SY],eax
 mov eax,[CURRENT]
 mov [SCRATCH+16],eax
 mov [KEY],ecx
-inc dword [DIAG+32]
 push ecx
 mov ecx,edx
 call REMEMBER_AT
@@ -750,6 +746,7 @@ ret
 -- being the unit's own pixels.
 -- With "hide units under roofs" (HIDE_UNITS) a unit standing on a building whose roof was drawn
 -- this frame or the last (ROOF_SHOWN) is not drawn at all - except one walking the passage.
+-- Without COVER_UNITS no strips go over units: they are drawn as the game draws them.
 strips.MARK_SCRIPT = [[
 push esi
 push edi
@@ -783,7 +780,6 @@ jae k_next_tile
 push edx
 mov edx,[FRAME]
 mov [UNIT_STAMP+eax*4],edx
-inc dword [DIAG+16]
 mov edx,[MARK_B]
 mov [UNIT_BUILDING+eax*4],edx
 pop edx
@@ -993,7 +989,6 @@ cmp [UNIT_STAMP+eax*4],esi
 jne n_rect
 mov esi,[UNIT_BUILDING+eax*4]
 mov [N_B],esi
-inc dword [DIAG]
 mov edi,HIDE_UNITS
 test edi,edi
 je n_rect
@@ -1006,7 +1001,6 @@ jl n_rect
 imul edi,eax,UNIT_SIZE
 cmp byte [edi+UNIT_PASSAGE],0
 jne n_rect
-inc dword [DIAG+4]
 popad
 jmp UNIT_SKIP
 n_picture:
@@ -1038,6 +1032,9 @@ shl eax,4
 movsx ecx,word [WIDTHS+eax]
 movsx edx,word [WIDTHS+eax+2]
 n_rect:
+mov esi,COVER_UNITS
+test esi,esi
+je n_out
 cmp ecx,0
 jle n_out
 cmp ecx,MAX_SIDE
@@ -1071,10 +1068,6 @@ n_queued:
 call COVER
 test eax,eax
 je n_out
-cmp dword [N_B],-1
-je n_cov
-inc dword [DIAG+8]
-n_cov:
 mov eax,[UY]
 cmp eax,[CLIP_TOP]
 jge n_top
@@ -1130,9 +1123,6 @@ jle n_out
 mov edi,SNAP
 call KEEP
 mov dword [ACTIVE],1
-cmp dword [N_B],-1
-je n_out
-inc dword [DIAG+12]
 jmp n_out
 n_flag:
 cmp dword [esp+0x38],0
@@ -1203,10 +1193,6 @@ pushad
 cmp dword [ACTIVE],0
 je z_out
 mov dword [ACTIVE],0
-cmp dword [N_B],-1
-je z_count
-inc dword [DIAG+20]
-z_count:
 mov edi,AFTER
 call KEEP
 push dword [CLIP_TOP]
@@ -1701,13 +1687,6 @@ ret
 
 strips.FRAME_START_SCRIPT = [[
 inc dword [FRAME]
-inc dword [DIAG+24]
-cmp dword [DIAG+24],DIAG_EVERY
-jb f_diag
-pushad
-call DIAG_LUA
-popad
-f_diag:
 push eax
 mov eax,[ebx+VP_HOVER]
 mov [LAST_HOVER],eax

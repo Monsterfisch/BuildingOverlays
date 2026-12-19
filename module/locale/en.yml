@@ -11,6 +11,9 @@ drawing_group: Overlay drawing
 drawing_group_descr: Control how overlays, troops and flags are drawn.
 tile_by_tile: Draw overlays behind foreground buildings
 tile_by_tile_tooltip: Walls and buildings in front can cover the overlays behind them.
+cover_units: Cover troops on and behind buildings
+cover_units_tooltip: Tower tops, gates and overlays are drawn over troops standing on or behind them. Off, troops
+  show over them as in the game.
 hide_units: Hide troops under roofs
 hide_units_tooltip: Troops under roofs are hidden. Units passing through gates stay visible.
 flags_on_top: Show flags in front of the overlays
