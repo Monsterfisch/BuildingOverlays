@@ -10,6 +10,8 @@ drawing_group: Dibujado de superposiciones
 drawing_group_descr: Controla cómo se dibujan las superposiciones, las tropas y las banderas.
 tile_by_tile: Dibujar superposiciones detrás de edificios delanteros
 tile_by_tile_tooltip: Las murallas y edificios situados delante pueden cubrir las superposiciones detrás de ellos.
+cover_units: Cubrir tropas sobre y detrás de edificios
+cover_units_tooltip: Las partes altas de torres, puertas y superposiciones se dibujan sobre las tropas situadas encima o detrás de ellas. Desactivado, las tropas se muestran delante como en el juego.
 hide_units: Ocultar tropas bajo los tejados
 hide_units_tooltip: Las tropas bajo tejados quedan ocultas. Las unidades que cruzan puertas siguen visibles.
 flags_on_top: Mostrar banderas delante de las superposiciones

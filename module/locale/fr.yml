@@ -10,6 +10,8 @@ drawing_group: Rendu des superpositions
 drawing_group_descr: Contrôle l’ordre de dessin des superpositions, des troupes et des drapeaux.
 tile_by_tile: Dessiner les superpositions derrière les bâtiments au premier plan
 tile_by_tile_tooltip: Les murs et bâtiments devant peuvent masquer les superpositions situées derrière.
+cover_units: Couvrir les troupes sur et derrière les bâtiments
+cover_units_tooltip: Les sommets de tours, portes et superpositions sont dessinés par-dessus les troupes placées dessus ou derrière. Désactivé, les troupes apparaissent devant comme dans le jeu.
 hide_units: Masquer les troupes sous les toits
 hide_units_tooltip: Les troupes sous les toits sont masquées. Les unités qui traversent les portes restent visibles.
 flags_on_top: Afficher les drapeaux devant les calques
