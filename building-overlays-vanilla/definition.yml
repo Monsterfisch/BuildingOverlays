@@ -1,7 +1,7 @@
 name: building-overlays-vanilla
 display-name: Building Overlays Vanilla
 author: Monsterfish
-version: 1.1.14
+version: 1.1.17
 type: plugin
 game:
 - SHC==1.41
@@ -17,4 +17,4 @@ meta:
 dependencies:
   framework: ^3.0.8
   frontend: '>=1.0.17'
-  building-overlays: ^1.1.14
+  building-overlays: ^1.1.17

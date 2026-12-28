@@ -123,6 +123,11 @@ The same file can also move the game's own pictures, the ones the panel lists as
    `overlays.lua` next to the PNGs it names, and test it with your saved files moved aside.
 4. Plugins: `modules["building-overlays"]:registerOverlaySource(folder)` loads `overlays.lua` and the
    PNGs from `resources/modsupport/building-overlays/` of the plugin.
+5. Modules that light what is drawn (Map Weather's night): `getGoodsMark()` returns the address of 32
+   shared bytes: +0 the goods pile being drawn (0 = none), +4 its x, +8 its width, +12 the building of
+   the strip being drawn + 1 (0 = none), +16 and +20 routines of the other module called before and
+   after an indexed or see-through strip (0 = none; ebx = x, edx = y, ebp = width, edi = height), +24
+   the other module's own, +28 the strip's kind.
 
 ## Moving the game's own pictures
 

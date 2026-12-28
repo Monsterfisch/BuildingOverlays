@@ -884,9 +884,7 @@ def strips_suite(ext):
     check('a unit queued after the pieces (in front) is not', all(px(*k) == UNIT for k in shape), True)
     new_frame(); clear(); piece_drawn(bx - 64); piece_drawn(bx - 32); corner(bx, by)
 
-    # a flag standing on the building (a picture, anim_flag_small 0xBD) is not drawn where
-    # renderUnits gets to it but once the map is done, after every overlay strip; another picture
-    # there is covered like a unit
+    # pictures renderUnits draws, small flags (0xBD) among them, are covered like units
     IMAGE3 = 700
     for gm in (0xBD, 0x62):
         h.put32(first_frames + gm * 4, IMAGE3)
@@ -908,43 +906,11 @@ def strips_suite(ext):
     for _ in range(2):
         overlay_only()
     new_frame(); clear(); queued(0); piece_drawn(bx - 64); piece_drawn(bx - 32)
-    h.put32(RS + 0x18B770, 1)
-    cpu = h.run(note, until=done, regs={'ebp': ux, 'edi': uy, 'ecx': 0xBD, 'esi': 3},
-                stack=[0, 0, 0, 0, 0, -1, 0, 0, 0, RS, 0], limit=20000)
-    check('a flag is not drawn where renderUnits gets to it', cpu.eip, done)
+    picture_drawn(0xBD)
+    check('a small flag behind the pieces is covered too', sum(1 for k in over if px(*k) == plain[k]), len(over))
     units_done = E.find('8B CB E8 ? ? ? ? 81 3D ? ? ? ? A0 00 00 00 0F 85')[0] + 7
     check('map-done hook in place', h.m.read(units_done, 1), bytes([0xE9]))
     plain_pic = note + 0x49 + 5 + struct.unpack('<i', E.data[E.va2off(note + 0x4A):][:4])[0]
-    drawn_flags = []
-    h.stub(plain_pic, ret_bytes=0x10, record=drawn_flags)
-    h.run(units_done, until=units_done + 10, regs={'ebx': VIEW})
-    check('once the map is done the flag is drawn: gm, frame, x, y',
-          [tuple(a[:4]) for _, a in drawn_flags], [(0xBD, 3, ux, uy)])
-    del drawn_flags[:]
-    h.run(units_done, until=units_done + 10, regs={'ebx': VIEW})
-    check('... and only once', drawn_flags, [])
-    # an entity flag (keeps' corner flags, ET_FLAG: id 0, gm in eax, mode word with bit 4 = set
-    # the sprite and the local player's colour) is held back the same way
-    entity = E.find('8B 4C 24 14 F6 C1 04 74 ? 8A D1 80 E2 10 F6 DA A3 ? ? ? ? 1B D2 F7 D2 23 15')[0]
-    local_player = struct.unpack('<I', E.data[E.va2off(entity) + 0x1B:][:4])[0]
-    owner_global = struct.unpack('<I', E.data[E.va2off(entity) + 0x24:][:4])[0]
-    h.put32(local_player, 3)
-    seen_owner = []
-    new_frame(); clear()
-    h.put32(RS + 0x18B770, 1)
-    cpu = h.run(note, until=done, regs={'ebp': ux, 'edi': uy, 'eax': 0x4C, 'esi': 4},
-                stack=[0, 0, 0, 0, 4, 0, 0, 0, 0, RS, 0], limit=20000)
-    check('an entity flag is not drawn where renderUnits gets to it', cpu.eip, done)
-    h.stub(plain_pic, ret_bytes=0x10, record=drawn_flags)
-    original_hook = h.cpu.hooks[plain_pic]
-    def both(cpu):
-        seen_owner.append(h.u32(owner_global))
-        original_hook(cpu)
-    h.cpu.hooks[plain_pic] = both
-    h.run(units_done, until=units_done + 10, regs={'ebx': VIEW})
-    check("once the map is done the entity flag is drawn, in the local player's colour",
-          ([tuple(a[:4]) for _, a in drawn_flags], seen_owner), ([(0x4C, 4, ux, uy)], [3]))
-    del h.cpu.hooks[plain_pic]
     # renderMap's entity pass draws the flags on keeps at their tile: such a call is held back and
     # made once the map is done, with the same arguments; any other picture there is drawn at once
     pass_start = E.find('0F BF 96 ? ? ? ? 83 FA 76 89 15 ? ? ? ? 74 08 81 FA 90 00 00 00 75')[0]
@@ -962,12 +928,10 @@ def strips_suite(ext):
     check('another picture in the entity pass is drawn at once', [tuple(a[:4]) for _, a in calls], [(0x62, 7, 100, 200)])
     del calls[:]
     h.run(stub, regs={'ecx': core}, stack=[0x4C, 5, 110, 210])
-    check('a flag in the entity pass is held back', calls, [])
-    h.run(units_done, until=units_done + 10, regs={'ebx': VIEW})
-    check('... and drawn once the map is done', [tuple(a[:4]) for _, a in calls], [(0x4C, 5, 110, 210)])
+    check('a flag on no building keeps the game\'s place', [tuple(a[:4]) for _, a in calls], [(0x4C, 5, 110, 210)])
     del calls[:]
     h.run(units_done, until=units_done + 10, regs={'ebx': VIEW})
-    check('... only once', calls, [])
+    check('... and is not drawn again at the end of the map', calls, [])
     # the flag at the back: while the building's roof overlay shows, a flag on it that comes before
     # the building's first piece of the frame (its back-most row) is drawn at once, behind the roof
     orientation_at = struct.unpack('<I', E.data[E.va2off(E.find('A1 ? ? ? ? 85 C0 53 55 56 57 8B E9 BF 08 00 00 00 74 22')[0]) + 1:][:4])[0]
@@ -1044,22 +1008,6 @@ def strips_suite(ext):
           ['game', 'held', 'held', 'game', 'held', 'held', 'held', 'game'])
     h.put16(building_layer + 5000 * 2, 0)
     del h.cpu.hooks[plain_pic]
-    # faded (mode > 0) and alpha-masked (mode < 0) flags go through the same routines as in renderUnits
-    blend_pic = note + 0x36 + 5 + struct.unpack('<i', E.data[E.va2off(note + 0x37):][:4])[0]
-    alpha_pic = note + 0x20 + 5 + struct.unpack('<i', E.data[E.va2off(note + 0x21):][:4])[0]
-    blended, masked = [], []
-    h.stub(blend_pic, ret_bytes=0x14, record=blended)
-    h.stub(alpha_pic, ret_bytes=0x1C, record=masked)
-    for mode, extra in ((9, 0), (-5, 0x77)):
-        new_frame(); clear()
-        h.put32(RS + 0x18B770, 1)
-        h.run(note, until=done, regs={'ebp': ux, 'edi': uy, 'ecx': 0x4C, 'esi': 2, 'eax': extra},
-              stack=[0, 0, 0, 0, mode & MASK, -1, 0, 0, 0, RS, 0], limit=20000)
-        h.run(units_done, until=units_done + 10, regs={'ebx': VIEW})
-    check('a faded flag: gm, frame, x, y, alpha', [tuple(a[:5]) for _, a in blended], [(0x4C, 2, ux, uy, 9)])
-    check('an alpha-masked flag: gm, frame, x, y, gm', [tuple(a[:5]) for _, a in masked], [(0x4C, 2, ux, uy, 0x4C)])
-    del h.cpu.hooks[blend_pic]
-    del h.cpu.hooks[alpha_pic]
     new_frame(); clear(); piece_drawn(bx - 64); piece_drawn(bx - 32); corner(bx, by)
 
     # zoomed out the game's clip is in draw rows (bottom 2192 here) while the blitter halves them:

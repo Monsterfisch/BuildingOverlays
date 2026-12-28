@@ -117,8 +117,14 @@ mov esi,[DRAW_SPRITE]
 mov [ecx+32],esi
 mov esi,[LOG_B]
 mov [ecx+36],esi
+mov esi,[GOODS_MARK]
+mov [ecx+40],esi
 d_blit:
+mov ecx,[LOG_B]
+inc ecx
+mov [GOODS_MARK+12],ecx
 call BLIT_ONE
+mov dword [GOODS_MARK+12],0
 d_out:
 popad
 ret
@@ -128,6 +134,19 @@ ret
 -- way DRAW_KIND / DRAW_ALPHA / DRAW_OWNER / DRAW_SPRITE say; keeps every register.
 strips.BLIT_ONE_SCRIPT = [[
 pushad
+mov ecx,[GOODS_MARK+16]
+test ecx,ecx
+je b_draw
+; (a plain picture is told apart by the other module itself, in the picture routine)
+mov esi,[DRAW_KIND]
+or esi,[DRAW_ALPHA]
+je b_draw
+mov esi,[DRAW_KIND]
+mov [GOODS_MARK+28],esi
+pushad
+call ecx
+popad
+b_draw:
 cmp dword [DRAW_KIND],2
 je b_indexed
 mov ecx,[DRAW_ALPHA]
@@ -186,6 +205,14 @@ b_indexed_done:
 pop dword [SPRITE_GLOBAL]
 pop dword [OWNER_GLOBAL]
 b_out:
+mov ecx,[GOODS_MARK+20]
+test ecx,ecx
+je b_ret
+mov esi,[DRAW_KIND]
+or esi,[DRAW_ALPHA]
+je b_ret
+call ecx
+b_ret:
 popad
 ret
 ]]
@@ -427,6 +454,12 @@ call DRAW_STRIP
 t_skip:
 ret
 t_out:
+mov eax,GOODS_PIECE
+test eax,eax
+je t_no_goods
+mov esi,[esp+4]
+call eax
+t_no_goods:
 popad
 cmp dword [esp+0x24],0
 jmp TILE_RESUME
@@ -571,38 +604,6 @@ mov eax,[ecx+I_PLAIN]
 test eax,eax
 je g_none
 mov [CUT_CALL],eax
-mov eax,GOODS
-test eax,eax
-je g_not_goods
-cmp dword [esp+0x1C],GOODS_GM
-jne g_not_goods
-cmp dword [GOODS_COUNT],GOODS_MAX
-jae g_not_goods
-push edx
-mov edx,[GOODS_COUNT]
-inc dword [GOODS_COUNT]
-imul edx,edx,GOODS_SIZE
-add edx,GOODS
-mov eax,[esp+8]
-mov [edx],eax
-mov eax,[ecx+I_TARGET]
-mov [edx+4],eax
-mov eax,[ecx+I_PLAIN]
-mov [edx+8],eax
-mov eax,[esp+0x20]
-mov [edx+12],eax
-mov eax,[esp+0x24]
-mov [edx+16],eax
-mov eax,[esp+0x28]
-mov [edx+20],eax
-mov eax,[esp+0x2C]
-mov [edx+24],eax
-mov eax,[esp+0x30]
-mov [edx+28],eax
-pop edx
-mov eax,[ecx+I_PLAIN]
-ret
-g_not_goods:
 mov eax,[CUT_CALL]
 mov dword [DRAW_ALPHA],0
 cmp eax,2
@@ -661,6 +662,63 @@ mov eax,[esp+0x24]
 mov [SX],eax
 mov eax,[esp+0x28]
 mov [SY],eax
+mov eax,GOODS
+test eax,eax
+je g_not_goods
+cmp dword [esp+0x1C],GOODS_GM
+je g_goods_gm
+cmp dword [esp+0x1C],SHIELDS_GM
+jne g_not_goods
+g_goods_gm:
+mov eax,[esp+4]
+cmp word [eax+BTYPE],GRANARY
+je g_goods
+cmp word [eax+BTYPE],ARMORY
+jne g_not_goods
+g_goods:
+cmp dword [GOODS_COUNT],GOODS_MAX
+jae g_none
+push ecx
+push ebx
+mov ecx,edx
+mov edx,[GOODS_COUNT]
+inc dword [GOODS_COUNT]
+mov ebx,[GOODS_COUNT]
+mov [GOODS_MARK],ebx
+mov ebx,[SX]
+mov [GOODS_MARK+4],ebx
+mov ebx,[ecx+R_W]
+mov [GOODS_MARK+8],ebx
+imul edx,edx,GOODS_SIZE
+add edx,GOODS
+mov eax,[CURRENT]
+mov [edx],eax
+mov [LOG_B],eax
+mov [edx+4],ecx
+mov eax,[SX]
+mov [edx+8],eax
+mov eax,[SY]
+mov [edx+12],eax
+mov eax,[DRAW_KIND]
+mov [edx+16],eax
+mov eax,[DRAW_OWNER]
+mov [edx+20],eax
+mov eax,[DRAW_SPRITE]
+mov [edx+24],eax
+xor ebx,ebx
+g_goods_strip:
+cmp ebx,[ecx+R_STRIP_COUNT]
+jae g_goods_done
+call DRAW_STRIP
+inc ebx
+jmp g_goods_strip
+g_goods_done:
+mov dword [GOODS_MARK],0
+pop ebx
+pop ecx
+mov eax,[CUT_CALL]
+ret
+g_not_goods:
 mov eax,[CURRENT]
 mov [SCRATCH+16],eax
 mov [KEY],ecx
@@ -852,6 +910,7 @@ jne c_log
 mov ebx,[VIEWPORT]
 test ebx,ebx
 je c_log
+mov [LOG_B],esi
 call CAMERA
 mov edi,[ebp+8+eax*4]
 imul eax,eax,ENTRIES_SIZE
@@ -949,12 +1008,19 @@ mov eax,[edx+28]
 mov [DRAW_OWNER],eax
 mov eax,[edx+32]
 mov [DRAW_SPRITE],eax
+mov eax,[edx+36]
+inc eax
+mov [GOODS_MARK+12],eax
+mov eax,[edx+40]
+mov [GOODS_MARK],eax
 mov ebx,[edx]
 mov ebp,[edx+8]
 mov edi,[edx+12]
 mov eax,[edx+16]
 mov edx,[edx+4]
 call BLIT_ONE
+mov dword [GOODS_MARK],0
+mov dword [GOODS_MARK+12],0
 pop ecx
 c_log_skip:
 inc ecx
@@ -967,9 +1033,6 @@ ret
 
 -- Where renderUnits starts on an entry (ebp = x, edi = y; [esp+0x18] = the unit, -1 / 0 = a
 -- picture: set ecx / eax, frame esi; for a unit [esp+0x10] / [esp+0x14] = width / height;
--- flags (gm anim_flags 0x4C, anim_flag_small 0xBD, the crusader flag 0xC9) stand on top of a
--- building: with FLAGS_ON_TOP they are not drawn here but noted (FLAGS) and drawn by FLAG_DRAW
--- once the whole map is drawn, so no overlay strip of a piece in front can go over them;
 -- [esp+0x28] = the render state, [esp+0x2C] = the entry's place in its bucket).
 -- Zoomed out the blitter halves draw coordinates, so [DY0, DY1) stays in draw rows for the
 -- game's clip while [RX0, RX1) x [RY0, RY1) is in surface pixels, inside the 4056 x 2076 surface.
@@ -1009,16 +1072,6 @@ test eax,eax
 jne n_set
 mov ecx,[esp+0x1C]
 n_set:
-mov esi,FLAGS_ON_TOP
-test esi,esi
-je n_not_flag
-cmp ecx,0x4C
-je n_flag
-cmp ecx,0xBD
-je n_flag
-cmp ecx,0xC9
-je n_flag
-n_not_flag:
 cmp ecx,GM_LIMIT
 jae n_out
 mov esi,[esp+4]
@@ -1124,32 +1177,6 @@ mov edi,SNAP
 call KEEP
 mov dword [ACTIVE],1
 jmp n_out
-n_flag:
-cmp dword [esp+0x38],0
-jg n_out
-mov eax,[FLAG_COUNT]
-cmp eax,FLAG_MAX
-jae n_out
-inc dword [FLAG_COUNT]
-imul eax,eax,FLAG_SIZE
-add eax,FLAGS
-mov [eax],ecx
-mov edx,[esp+4]
-mov [eax+4],edx
-mov edx,[esp+8]
-mov [eax+8],edx
-mov edx,[esp]
-mov [eax+12],edx
-mov edx,[esp+0x34]
-mov [eax+16],edx
-mov edx,[esp+0x1C]
-mov [eax+20],edx
-mov edx,[OWNER_GLOBAL]
-mov [eax+24],edx
-mov edx,[esp+0x38]
-mov [eax+28],edx
-popad
-jmp UNIT_SKIP
 n_out:
 popad
 cmp dword [esp+0x18],-1
@@ -1244,100 +1271,15 @@ add eax,1
 jmp REDRAW_RESUME
 ]]
 
-strips.LOG_MAX, strips.LOG_ENTRY = 65536, 40   -- the strips drawn in a frame
--- After renderMap's last renderUnits: the flags NOTE held back, drawn the way renderUnits draws a
--- picture, then the instruction the hook replaced. Entry: { gm, frame, x, y, mode, eax, owner,
--- id }. Id -1: mode < 0 alpha-masked, > 0 blended, 0 plain, with the owner colour it had. Id 0
--- (entities): mode bit 4 sets the sprite and owner (none with bit 0x10, else the local
--- player), bit 0x20 alpha-masked, else the high word blends.
-strips.FLAG_SIZE, strips.FLAG_MAX = 32, 512
+strips.LOG_MAX, strips.LOG_ENTRY = 65536, 44   -- the strips drawn in a frame
+-- After renderMap's last renderUnits: the flags the entity pass held back whose building's
+-- overlays never came, then the instruction the hook replaced.
 strips.AOB_MAP_UNITS_DONE = "8B CB E8 ? ? ? ? 81 3D ? ? ? ? A0 00 00 00 0F 85"
 strips.MAP_UNITS_DONE_HOOK, strips.MAP_UNITS_DONE_SIZE = 7, 10
 strips.FLAG_DRAW_SCRIPT = [[
 pushad
 push dword [OWNER_GLOBAL]
 push dword [SPRITE_GLOBAL]
-xor ebx,ebx
-f_next:
-cmp ebx,[FLAG_COUNT]
-jae f_done
-imul esi,ebx,FLAG_SIZE
-add esi,FLAGS
-mov eax,[esi]
-mov [SPRITE_GLOBAL],eax
-mov eax,[esi+24]
-mov [OWNER_GLOBAL],eax
-mov edx,[esi+16]
-cmp dword [esi+28],0
-je f_entity
-test edx,edx
-jl f_alpha
-jg f_blend
-f_plain:
-push dword [esi+12]
-push dword [esi+8]
-push dword [esi+4]
-push dword [esi]
-mov ecx,RENDER_CORE
-call PIC_PLAIN
-jmp f_step
-f_blend:
-push edx
-push dword [esi+12]
-push dword [esi+8]
-push dword [esi+4]
-push dword [esi]
-mov ecx,RENDER_CORE
-call PIC_BLEND
-jmp f_step
-f_alpha:
-mov eax,-1
-sub eax,edx
-push eax
-push dword [esi+20]
-push dword [esi]
-push dword [esi+12]
-push dword [esi+8]
-push dword [esi+4]
-push dword [esi]
-mov ecx,RENDER_CORE
-call PIC_ALPHA
-jmp f_step
-f_entity:
-test dl,4
-je f_entity_draw
-mov eax,[esi]
-mov [SPRITE_GLOBAL],eax
-xor eax,eax
-test dl,0x10
-jne f_entity_owner
-mov eax,[LOCAL_PLAYER]
-f_entity_owner:
-mov [OWNER_GLOBAL],eax
-f_entity_draw:
-test dl,0x20
-jne f_entity_alpha
-test edx,0xFFFF0000
-je f_plain
-sar edx,16
-jmp f_blend
-f_entity_alpha:
-sar edx,16
-add edx,[esi+4]
-push 0
-push edx
-push dword [esi]
-push dword [esi+12]
-push dword [esi+8]
-push dword [esi+4]
-push dword [esi]
-mov ecx,RENDER_CORE
-call PIC_ALPHA
-f_step:
-inc ebx
-jmp f_next
-f_done:
-mov dword [FLAG_COUNT],0
 mov eax,-1
 call CALLS_DRAW
 pop dword [SPRITE_GLOBAL]
@@ -1355,6 +1297,8 @@ jmp FLAG_RESUME
 -- CALLS_DRAW right after the overlays of its own building (the tail of renderGmOverlayBuilding),
 -- so nothing of that building covers it - but whatever the game draws later (walls, buildings in
 -- front) does - or at the end of the map if that tail never came.
+-- A flag on no building (on a wall or the ground) is drawn at once, in the game's order, so a
+-- building in front of it covers it.
 -- With HIDE_BACK the flags along a building's back keep the game's place, behind its tiles and
 -- the units on it. renderMap's [esp+0x10] is the tile and esi the entity. A building whose
 -- overlays are not drawn (never stamped in MARKED at a first piece this frame) keeps the game's
@@ -1375,6 +1319,13 @@ je e_flag
 cmp dword [esp+4],0xC9
 jne e_draw
 e_flag:
+push eax
+mov eax,[esp+8+ARGS*4+0x10]
+cmp eax,MAX_TILES
+jae e_full
+cmp word [BUILDING_LAYER+eax*2],0
+jle e_full
+pop eax
 mov eax,HIDE_BACK
 test eax,eax
 je e_hold_now
@@ -1567,6 +1518,8 @@ mov edx,[ROOF_TYPE]
 cmp dword [ROOF_DEFAULTS+edx*4],0
 je r_done
 mov eax,[ROOF_DEFAULTS+edx*4]
+mov edx,[CURRENT]
+mov [ROOF_CACHE+edx*4],eax
 jmp r_done
 r_none:
 xor eax,eax
@@ -1697,106 +1650,88 @@ mov [ebx+0x28],esi
 jmp FRAME_RESUME
 ]]
 
--- Goods in a granary: the game draws each pile at its own piece, so the pieces in front of it
--- (and their strips) went over it. STRIP_GAME holds them back (GOODS: { building, routine, kind
--- 1 = 4 arguments / 2 = 5, gm, picture, x, y, alpha }) and they are drawn at the granary's front
--- corner - the piece the game puts the granary's health bar at - over the whole granary and under
--- whatever stands in front of it. GOODS_GM: anim_goods.
+-- Goods in a granary or armory: the game draws each pile at its own piece of the building, and the
+-- strips of the pieces after that went over it. STRIP_GAME draws a pile where the game does and
+-- notes it (GOODS: { building, cut, x, y, kind, owner colour, sprite }); GOODS_PIECE draws the
+-- strips over each later piece again, right after that piece's own strips. So a pile lies over its
+-- building and under everything the map draws after it. (1.1.7 - 1.1.14 held the piles back to the
+-- building's front corner: over neighbours beside it that were drawn by then.)
+-- GOODS_GM: anim_goods; SHIELDS_GM: anim_shields, the armory's shields.
+-- GOODS_MARK { pile's number this frame (0 between piles), its x, its width, index + 1 of the building
+-- the strip being drawn belongs to (0: none), two routines or 0 } tells another module (Map Weather's
+-- night, through getGoodsMark) whose strips these are. That module may put two routines there: one
+-- called before a strip that is colour-indexed or see-through (ebx x, edx y, ebp width, edi height;
+-- its DRAW_KIND at +28), one after it; both may change every register. +24 is that module's own.
 strips.GOODS_GM, strips.GOODS_SIZE, strips.GOODS_MAX, strips.GRANARY = 0x1C, 32, 512, 19
--- The armory's weapons too: the game finds its front corner the same way (both are 4x4).
 strips.ARMORY = 11
-strips.AOB_FRONT_PIECE = "8B 54 24 38 33 C9 8D 85 ? ? ? ? 39 50 FC 74"   -- +8: the footprint tiles (+4)
-strips.AOB_ROTATION = "A1 ? ? ? ? 85 C0 75 07 83 F9 0F 74"               -- +1: the map rotation
+strips.SHIELDS_GM = 0x68
 -- The hovered building's health bar, drawn by renderGmOverlayBuilding's tail at whatever piece
 -- calls it: the strips of the pieces after that went over it. BAR_CALL holds it back and END_DRAW
 -- draws it once the map is done.
 strips.AOB_BAR = "8B CE 2B 4C 24 24 8D 57 04 2B 4C 24 34 83 E9 0C 51 52 83 C3 11 53 6A 10 B9 ? ? ? ? E8"
 strips.BAR_CALL_OFFSET = 0x1D
 
--- eax = a building (pointer) whose held back goods are drawn, -1 = all of them (then the list is
--- emptied).
-strips.GOODS_REPLAY_SCRIPT = [[
-pushad
-mov ebp,eax
-xor ebx,ebx
-r_next:
-cmp ebx,[GOODS_COUNT]
-jae r_done
-imul esi,ebx,GOODS_SIZE
-add esi,GOODS
-mov eax,[esi]
-cmp eax,-1
-je r_step
-cmp ebp,-1
-je r_draw
-cmp eax,ebp
-jne r_step
-r_draw:
-mov dword [esi],-1
-cmp dword [esi+8],2
-jne r_four
-push dword [esi+28]
-r_four:
-push dword [esi+24]
-push dword [esi+20]
-push dword [esi+16]
-push dword [esi+12]
-mov ecx,RENDER_CORE
-call dword [esi+4]
-r_step:
-inc ebx
-jmp r_next
-r_done:
-cmp ebp,-1
-jne r_out
-mov dword [GOODS_COUNT],0
-r_out:
-popad
-ret
-]]
-
--- At renderGmOverlayBuilding's tail (ebp = the building * size, [esp+0x38] = the tile drawn):
--- a granary's or armory's front corner draws its goods, then the overlay tail goes on.
-strips.GOODS_TAIL_SCRIPT = [[
-pushad
+-- esi = the building whose piece was just drawn (its x in TILE_X). Free to use every register.
+strips.GOODS_PIECE_SCRIPT = [[
 cmp dword [GOODS_COUNT],0
-je q_out
-cmp word [ebp+TYPE_DISP],GRANARY
-je q_store
-cmp word [ebp+TYPE_DISP],ARMORY
-jne q_out
-q_store:
-mov edx,[esp+0x58]
-xor ecx,ecx
-q_find:
-cmp [ebp+TILE_FIELD-4+ecx*4],edx
-je q_found
-inc ecx
-cmp ecx,16
-jb q_find
-jmp q_out
-q_found:
-mov eax,[ROTATION]
-mov ebx,15
-test eax,eax
-je q_check
-mov ebx,12
-cmp eax,2
-je q_check
-xor ebx,ebx
-cmp eax,4
-je q_check
-mov ebx,3
-cmp eax,6
-jne q_out
-q_check:
-cmp ecx,ebx
-jne q_out
-lea eax,[ebp+BUILDINGS]
-call GOODS_REPLAY
-q_out:
-popad
-jmp TAIL_BLOB
+je p_out
+cmp esi,MAX_BUILDINGS
+jae p_out
+imul eax,esi,BUILDING_SIZE
+cmp word [eax+BUILDINGS+BTYPE],GRANARY
+je p_store
+cmp word [eax+BUILDINGS+BTYPE],ARMORY
+jne p_out
+p_store:
+mov [LOG_B],esi
+mov dword [DRAW_ALPHA],0
+xor edi,edi
+p_next:
+cmp edi,[GOODS_COUNT]
+jae p_out
+imul edx,edi,GOODS_SIZE
+add edx,GOODS
+cmp [edx],esi
+jne p_step
+mov ecx,[edx+4]
+mov eax,[edx+8]
+mov [SX],eax
+mov eax,[edx+12]
+mov [SY],eax
+mov eax,[edx+16]
+mov [DRAW_KIND],eax
+mov eax,[edx+20]
+mov [DRAW_OWNER],eax
+mov eax,[edx+24]
+mov [DRAW_SPRITE],eax
+lea eax,[edi+1]
+mov [GOODS_MARK],eax
+mov eax,[SX]
+mov [GOODS_MARK+4],eax
+mov eax,[ecx+R_W]
+mov [GOODS_MARK+8],eax
+mov ebx,[TILE_X]
+sub ebx,[SX]
+sub ebx,[ecx+R_PHASE]
+sar ebx,4
+inc ebx
+call p_one
+inc ebx
+call p_one
+mov dword [GOODS_MARK],0
+p_step:
+inc edi
+jmp p_next
+p_one:
+cmp ebx,0
+jl p_skip
+cmp ebx,[ecx+R_STRIP_COUNT]
+jae p_skip
+call DRAW_STRIP
+p_skip:
+ret
+p_out:
+ret
 ]]
 
 -- In place of the health bar's picture call (thiscall, 4 arguments).
@@ -1813,11 +1748,11 @@ mov dword [BAR_ON],1
 ret 0x10
 ]]
 
--- Once the map is done (before the held back flags): goods left over, then the health bar.
+-- Once the map is done (before the held back flags): the goods list is emptied for the next
+-- frame, then the health bar.
 strips.END_DRAW_SCRIPT = [[
 pushad
-mov eax,-1
-call GOODS_REPLAY
+mov dword [GOODS_COUNT],0
 cmp dword [BAR_ON],0
 je e_no_bar
 mov dword [BAR_ON],0

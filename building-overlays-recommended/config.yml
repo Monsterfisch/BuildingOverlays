@@ -4,8 +4,15 @@ config-sparse:
   modules:
     building-overlays:
       config:
-        editor:
-          enabled:
+        mouse:
+          hover_only:
+            contents:
+              suggested-value: true
+        flags:
+          on_edges:
+            contents:
+              suggested-value: true
+          follow_turn:
             contents:
               suggested-value: true
         drawing:
@@ -13,6 +20,9 @@ config-sparse:
             contents:
               suggested-value: true
           cover_units:
+            contents:
+              suggested-value: true
+          hide_units:
             contents:
               suggested-value: true
           flags_on_top:
@@ -23,13 +33,6 @@ config-sparse:
               suggested-value: true
         keep_entrance:
           enabled:
-            contents:
-              suggested-value: true
-        flags:
-          follow_turn:
-            contents:
-              suggested-value: true
-          on_edges:
             contents:
               suggested-value: true
   plugins: {}
