@@ -903,15 +903,16 @@ function startup.resolveRoofDefaults(buildings)
 end
 
 -- Interface and Visual Fixes' tower-door feature redirects all five calls to one wrapper.
+startup.DOOR_CALLS = {
+  "DC 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 8F 57 83 C5 20",
+  "DC 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 89 57 83 C5 2E",
+  "CC 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 83 57 83 C5 30",
+  "CD 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 84 57 83 C5 31",
+  "03 D5 52 51 50 B9 ? ? ? ? E8 ? ? ? ? 66 83 BE ? ? ? ? 31 75 0A B9 ? ? ? ? E8 ? ? ? ? 5F 5E",
+}
 function startup.resolveDoorCalls(target, renderCore, renderGm)
   local sites = {}
-  for _, pattern in ipairs({
-    "DC 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 8F 57 83 C5 20",
-    "DC 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 89 57 83 C5 2E",
-    "CC 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 83 57 83 C5 30",
-    "CD 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 84 57 83 C5 31",
-    "03 D5 52 51 50 B9 ? ? ? ? E8 ? ? ? ? 66 83 BE ? ? ? ? 31 75 0A B9 ? ? ? ? E8 ? ? ? ? 5F 5E",
-  }) do
+  for _, pattern in ipairs(startup.DOOR_CALLS) do
     local site = scan(pattern, "the Interface and Visual Fixes tower-door call")
     if (readOperand(site, { 5, { 0xB9 } }, "the tower-door texture core") & 0xFFFFFFFF) ~= renderCore
         or (readCallTarget(site, 10, "the tower-door drawing") & 0xFFFFFFFF) ~= target then
@@ -999,6 +1000,12 @@ local function installSites(tail, renderGm, values, prepareVanillaOverlays)
   local imageStart, imageEnd = ucp.internal.getMainImageRange()
   local doorSites, doorTarget
   local found, patches, recordsBySite = {}, {}, {}
+  -- Interface and Visual Fixes checks the game's five tower-door calls when it installs and then
+  -- redirects them: with it active, they are wrapped once every module has installed
+  local lateDoors, late = {}, {}
+  if modules and modules["interface-visual-fixes"] then
+    for _, pattern in ipairs(startup.DOOR_CALLS) do lateDoors[scan(pattern, "a tower-door call") + 10] = true end
+  end
   for _, range in ipairs({ { f2, f2End }, { f1, tail } }) do
     local address = range[1]
     while address <= range[2] - 5 do
@@ -1096,7 +1103,11 @@ local function installSites(tail, renderGm, values, prepareVanillaOverlays)
     code[#code + 1] = 0xE9
     for _, byte in ipairs({ bytesOf(common - (stub + STUB_SIZE)) }) do code[#code + 1] = byte end
     core.writeCode(stub, code)
-    patches[#patches + 1] = { address = call.address + 1, code = { bytesOf(stub - (call.address + 5)) } }
+    if lateDoors[call.address] then
+      late[#late + 1] = { address = call.address, stub = stub, info = info }
+    else
+      patches[#patches + 1] = { address = call.address + 1, code = { bytesOf(stub - (call.address + 5)) } }
+    end
     recordsBySite[number] = { records = records, number = number }
   end
   for _, entry in ipairs({ { f1, strips.F1_ENTRY, 7 }, { f2, strips.F2_ENTRY, 5 } }) do
@@ -1141,6 +1152,26 @@ local function installSites(tail, renderGm, values, prepareVanillaOverlays)
     checks = prepareVanillaOverlays(tail, values, patches)
   end
   commitPatches(patches)
+  if #late > 0 then
+    hooks.registerHookCallback("afterInit", function()
+      local ok, problem = pcall(function()
+        local doorPatches, doors = {}, nil
+        for _, call in ipairs(late) do
+          local target = (call.address + 5 + core.readInteger(call.address + 1)) & 0xFFFFFFFF
+          if target ~= (core.readInteger(call.info + I_TARGET) & 0xFFFFFFFF) then
+            doors = doors or startup.resolveDoorCalls(target, values.RENDER_CORE, renderGm)
+            if not doors[call.address] then error("unrecognized building picture redirect", 0) end
+            core.writeInteger(call.info + I_TARGET, target)
+            core.writeInteger(call.info + I_PLAIN, 0)
+          end
+          doorPatches[#doorPatches + 1] = { address = call.address + 1,
+            code = { bytesOf(call.stub - (call.address + 5)) } }
+        end
+        commitPatches(doorPatches)
+      end)
+      if not ok then log(ERROR, "Moving the tower door overlays is off: " .. tostring(problem)) end
+    end)
+  end
   sites = recordsBySite
   log(INFO, string.format("%d of the game's own overlay pictures can be moved", #found))
   if values.HOVER_ONLY == 1 then
