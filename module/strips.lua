@@ -1654,8 +1654,7 @@ jmp FRAME_RESUME
 -- strips of the pieces after that went over it. STRIP_GAME draws a pile where the game does and
 -- notes it (GOODS: { building, cut, x, y, kind, owner colour, sprite }); GOODS_PIECE draws the
 -- strips over each later piece again, right after that piece's own strips. So a pile lies over its
--- building and under everything the map draws after it. (1.1.7 - 1.1.14 held the piles back to the
--- building's front corner: over neighbours beside it that were drawn by then.)
+-- building and under everything the map draws after it.
 -- GOODS_GM: anim_goods; SHIELDS_GM: anim_shields, the armory's shields.
 -- GOODS_MARK { pile's number this frame (0 between piles), its x, its width, index + 1 of the building
 -- the strip being drawn belongs to (0: none), two routines or 0 } tells another module (Map Weather's
