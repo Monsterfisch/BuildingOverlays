@@ -10,6 +10,8 @@ drawing_group: Kaplama çizimi
 drawing_group_descr: Kaplamaların, birliklerin ve bayrakların nasıl çizileceğini kontrol eder.
 tile_by_tile: Kaplamaları öndeki binaların arkasında çiz
 tile_by_tile_tooltip: Öndeki surlar ve binalar arkalarındaki kaplamaları kapatabilir.
+cover_units: Binaların üzerindeki ve arkasındaki birlikleri ört
+cover_units_tooltip: Kule üstleri, kapılar ve kaplamalar üzerlerinde veya arkalarında duran birliklerin önüne çizilir. Kapalıyken birlikler oyundaki gibi onların önünde görünür.
 hide_units: Çatıların altındaki birlikleri gizle
 hide_units_tooltip: Çatıların altındaki birlikler gizlenir. Kapılardan geçen birimler görünür kalır.
 flags_on_top: Bayrakları katmanların önünde göster

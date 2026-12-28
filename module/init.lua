@@ -37,7 +37,8 @@ local MODULE_FOLDERS = { "ucp/modules/building-overlays/" }   -- UCP maps this t
 
 local DEFAULTS = {
   editor = { enabled = false },
-  drawing = { tile_by_tile = false, hide_units = false, flags_on_top = false, back_flag_behind = false },
+  drawing = { tile_by_tile = false, cover_units = false, hide_units = false, flags_on_top = false,
+    back_flag_behind = false },
   mouse = { hover_only = false },
   keep_entrance = { enabled = false },
   flags = { follow_turn = false, on_edges = false },
@@ -484,9 +485,18 @@ local function readOperand(base, site, purpose)
   return core.readInteger(base + site[1] + #site[2])
 end
 
+-- Game calls another module wrapped before this module installs (Map Weather's night):
+-- wrapper -> the routine the call went to. Sites are told apart by that routine; their calls keep
+-- going through the wrapper.
+local wrappedCalls = {}
+
+local function unwrapCall(target)
+  return wrappedCalls[target & 0xFFFFFFFF] or target
+end
+
 local function readCallTarget(base, offset, purpose)
   expectBytes(base + offset, { 0xE8 }, purpose)
-  return base + offset + 5 + core.readInteger(base + offset + 1)
+  return unwrapCall(base + offset + 5 + core.readInteger(base + offset + 1))
 end
 
 local function readFile(folder, name)
@@ -863,6 +873,18 @@ local MAX_BUILDINGS = 2048             -- the game has room for 2000
 
 local startup = {}
 
+-- Tile lookup in renderMap: reads buildingLayer, unitLayer, entityLayer and buildingLayer again.
+function startup.findBuildingLayer()
+  local site = scan("33 ED 89 6E 48 0F BF 0C 7D ? ? ? ? 89 4E 18 "
+    .. "0F BF 0C 7D ? ? ? ? 89 4E 20 0F BF 0C 7D ? ? ? ? 89 4E 24 "
+    .. "0F B7 0C 7D ? ? ? ? 33 DB 66 3B CD", "the building layer")
+  local layer = core.readInteger(site + 9) & 0xFFFFFFFF
+  if (core.readInteger(site + 42) & 0xFFFFFFFF) ~= layer then
+    error("the building layer is not the code this module knows", 0)
+  end
+  return layer
+end
+
 function startup.resolveRoofDefaults(buildings)
   local defaults = {}
   local roofField = (buildings + B_ROOF) & 0xFFFFFFFF
@@ -881,15 +903,27 @@ function startup.resolveRoofDefaults(buildings)
 end
 
 -- Interface and Visual Fixes' tower-door feature redirects all five calls to one wrapper.
+startup.DOOR_CALLS = {
+  "DC 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 8F 57 83 C5 20",
+  "DC 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 89 57 83 C5 2E",
+  "CC 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 83 57 83 C5 30",
+  "CD 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 84 57 83 C5 31",
+  "03 D5 52 51 50 B9 ? ? ? ? E8 ? ? ? ? 66 83 BE ? ? ? ? 31 75 0A B9 ? ? ? ? E8 ? ? ? ? 5F 5E",
+}
+-- Interface and Visual Fixes is active with tower-door-height on (the options UCP hands it)
+function startup.doorHeightOn()
+  if not (modules and modules["interface-visual-fixes"]) or type(configFinal) ~= "table" then return false end
+  for key, options in pairs(configFinal) do
+    if type(key) == "string" and key:match("^interface%-visual%-fixes%-%d") and type(options) == "table"
+        and options["tower-door-height"] == true then
+      return true
+    end
+  end
+  return false
+end
 function startup.resolveDoorCalls(target, renderCore, renderGm)
   local sites = {}
-  for _, pattern in ipairs({
-    "DC 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 8F 57 83 C5 20",
-    "DC 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 89 57 83 C5 2E",
-    "CC 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 83 57 83 C5 30",
-    "CD 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 84 57 83 C5 31",
-    "03 D5 52 51 50 B9 ? ? ? ? E8 ? ? ? ? 66 83 BE ? ? ? ? 31 75 0A B9 ? ? ? ? E8 ? ? ? ? 5F 5E",
-  }) do
+  for _, pattern in ipairs(startup.DOOR_CALLS) do
     local site = scan(pattern, "the Interface and Visual Fixes tower-door call")
     if (readOperand(site, { 5, { 0xB9 } }, "the tower-door texture core") & 0xFFFFFFFF) ~= renderCore
         or (readCallTarget(site, 10, "the tower-door drawing") & 0xFFFFFFFF) ~= target then
@@ -977,12 +1011,26 @@ local function installSites(tail, renderGm, values, prepareVanillaOverlays)
   local imageStart, imageEnd = ucp.internal.getMainImageRange()
   local doorSites, doorTarget
   local found, patches, recordsBySite = {}, {}, {}
+  -- Interface and Visual Fixes checks the game's five tower-door calls when it installs and then
+  -- redirects them: with its tower-door-height on, they are wrapped once every module has installed
+  local lateDoors, late = {}, {}
+  if startup.doorHeightOn() then
+    for _, pattern in ipairs(startup.DOOR_CALLS) do
+      local ok, site = pcall(scan, pattern, "a tower-door call")
+      if not ok then
+        lateDoors = {}
+        log(ERROR, "Tower doors with Interface and Visual Fixes are off: " .. tostring(site))
+        break
+      end
+      lateDoors[site + 10] = true
+    end
+  end
   for _, range in ipairs({ { f2, f2End }, { f1, tail } }) do
     local address = range[1]
     while address <= range[2] - 5 do
       if (core.readByte(address) & 0xFF) == 0xE8 then
         local target = (address + 5 + core.readInteger(address + 1)) & 0xFFFFFFFF
-        local kind = targets[target]
+        local kind = targets[unwrapCall(target)]
         if kind == nil and (target < imageStart or target > imageEnd)
             and (core.readByte(address - 5) & 0xFF) == 0xB9
             and (core.readInteger(address - 4) & 0xFFFFFFFF) == values.RENDER_CORE then
@@ -1020,12 +1068,23 @@ local function installSites(tail, renderGm, values, prepareVanillaOverlays)
     values.CUTS = core.allocate(MAX_IMAGES * 16 * 4, true)
     values.LUA_CUT = luaFunction("cutting a game picture", function()
       local image, phase = core.readInteger(values.CUT_IMAGE), core.readInteger(values.CUT_PHASE)
-      local size = core.readInteger(values.DRAW_KIND) == 2 and 1 or 2
-      local cut = strips.cutGame(values, image, phase, store, size)
+      local slot = values.CUTS + (image * 16 + phase) * 4
+      local ok, cut = pcall(function()
+        local size = core.readInteger(values.DRAW_KIND) == 2 and 1 or 2
+        return strips.cutGame(values, image, phase, store, size)
+      end)
+      if not ok then
+        for p = 0, 15 do
+          local s = values.CUTS + (image * 16 + p) * 4
+          if core.readInteger(s) == 0 then core.writeInteger(s, -1) end
+        end
+        log(ERROR, string.format("Cutting game picture %d failed: %s", image, tostring(cut)))
+        return
+      end
       if cut == 0 then
         cut = -1     -- not cuttable: drawn whole from now on (the asm tests for 0 only)
       end
-      core.writeInteger(values.CUTS + (image * 16 + phase) * 4, cut)
+      core.writeInteger(slot, cut)
     end)
   else
     values.CUTS, values.LUA_CUT, values.SX, values.SY, values.REMEMBER_AT = 0, 0, 0, 0, 0
@@ -1063,7 +1122,11 @@ local function installSites(tail, renderGm, values, prepareVanillaOverlays)
     code[#code + 1] = 0xE9
     for _, byte in ipairs({ bytesOf(common - (stub + STUB_SIZE)) }) do code[#code + 1] = byte end
     core.writeCode(stub, code)
-    patches[#patches + 1] = { address = call.address + 1, code = { bytesOf(stub - (call.address + 5)) } }
+    if lateDoors[call.address] then
+      late[#late + 1] = { address = call.address, stub = stub, info = info }
+    else
+      patches[#patches + 1] = { address = call.address + 1, code = { bytesOf(stub - (call.address + 5)) } }
+    end
     recordsBySite[number] = { records = records, number = number }
   end
   for _, entry in ipairs({ { f1, strips.F1_ENTRY, 7 }, { f2, strips.F2_ENTRY, 5 } }) do
@@ -1108,6 +1171,26 @@ local function installSites(tail, renderGm, values, prepareVanillaOverlays)
     checks = prepareVanillaOverlays(tail, values, patches)
   end
   commitPatches(patches)
+  if #late > 0 then
+    hooks.registerHookCallback("afterInit", function()
+      local ok, problem = pcall(function()
+        local doorPatches, doors = {}, nil
+        for _, call in ipairs(late) do
+          local target = (call.address + 5 + core.readInteger(call.address + 1)) & 0xFFFFFFFF
+          if target ~= (core.readInteger(call.info + I_TARGET) & 0xFFFFFFFF) then
+            doors = doors or startup.resolveDoorCalls(target, values.RENDER_CORE, renderGm)
+            if not doors[call.address] then error("unrecognized building picture redirect", 0) end
+            core.writeInteger(call.info + I_TARGET, target)
+            core.writeInteger(call.info + I_PLAIN, 0)
+          end
+          doorPatches[#doorPatches + 1] = { address = call.address + 1,
+            code = { bytesOf(call.stub - (call.address + 5)) } }
+        end
+        commitPatches(doorPatches)
+      end)
+      if not ok then log(ERROR, "Moving the tower door overlays is off: " .. tostring(problem)) end
+    end)
+  end
   sites = recordsBySite
   log(INFO, string.format("%d of the game's own overlay pictures can be moved", #found))
   if values.HOVER_ONLY == 1 then
@@ -1233,7 +1316,6 @@ local function writeEntries(folder, entries)
     log(WARNING, "could not save calibration: " .. tostring(problem))
     return false
   end
-  log(INFO, "saved " .. target)
   return true
 end
 
@@ -1331,7 +1413,6 @@ local function writeCalibration()
   for _, overlay in ipairs(overlays) do
     overlay.x = core.readInteger(overlay.record + R_X)
     overlay.y = core.readInteger(overlay.record + R_Y)
-    log(INFO, formatEntry(overlay))
     if bySource[overlay.source] == nil then
       bySource[overlay.source] = {}
       sources[#sources + 1] = overlay.source
@@ -1444,7 +1525,7 @@ end
 
 ---Wraps the first every-frame item (clicks) and the work status line (drawing) in an item list.
 local function wrapItems(items, originals, wrappers)
-  local item, limit, frameDone, renders = items, 4000, false, 0
+  local item, limit, frameDone = items, 4000, false
   while core.readInteger(item + ITEM_TYPE) ~= TYPE_LAST and limit > 0 do
     local kind = core.readInteger(item + ITEM_TYPE)
     if not frameDone and kind == TYPE_EVERY_FRAME
@@ -1453,13 +1534,10 @@ local function wrapItems(items, originals, wrappers)
       frameDone = true
     elseif kind ~= TYPE_BLOCK and core.readInteger(item + ITEM_RENDER) == originals.render then
       setField(item, ITEM_RENDER, wrappers.render)
-      renders = renders + 1
     end
     item = item + ITEM_SIZE
     limit = limit - 1
   end
-  log(INFO, string.format("panel click item %s, %d status line(s) wrapped",
-    frameDone and "wrapped" or "not found", renders))
 end
 
 local function installPanel(v)
@@ -1751,6 +1829,7 @@ local function flagsOnEdges(values)
   local offset = scan("8B 44 24 04 69 C0 E8 00 00 00 8D 14 08 0F B6 4A 4C 0F B6 42 4E 56 8B 35",
     "the entity draw offset")
   local entities = core.readInteger(scan(strips.AOB_ENTITY_PASS, "the map's entity drawing") + 3) - 0x1A
+  local buildingLayer = startup.findBuildingLayer()
   local updates = {
     scan("A1 ? ? ? ? 69 C0 E8 00 00 00 0F BF 88 ? ? ? ? 0F BF 90 ? ? ? ? 56 0F BF B0", "the flag update"),
     scan("A1 ? ? ? ? 69 C0 E8 00 00 00 0F BF 88 ? ? ? ? 89 88 ? ? ? ? 0F B6 90 ? ? ? ? 83 E2 1F 3B 15",
@@ -1821,7 +1900,7 @@ popad
 mov eax,[CURRENT]
 ret
 ]], { CURRENT = current, ENTITIES = entities, OFFSET = offset, TRANSLATE = values.TRANSLATE,
-    MAX_TILES = 80400, BUILDING_LAYER = (values.MAP_ORIENTATION - 0x55489C + 0x2029B0) & 0xFFFFFFFF,
+    MAX_TILES = 80400, BUILDING_LAYER = buildingLayer,
     MAX_BUILDINGS = MAX_BUILDINGS, BUILDING_SIZE = BUILDING_SIZE, BUILDINGS = values.BUILDINGS,
     B_X = B_X, B_Y = B_Y, B_SIZE = B_SIZE })
   for _, address in ipairs(updates) do
@@ -1893,7 +1972,7 @@ function startup.installDrawing(config)
   local typeDisplacement = core.readInteger(tail + TYPE_DISPLACEMENT_OPERAND)
   local renderCore = core.readInteger(tail + CORE_OPERAND)
   local selected = readOperand(tail, TAIL_SELECTED, "the selected building")
-  local renderGm = tail + RENDER_GM_REL_OPERAND + 4 + core.readInteger(tail + RENDER_GM_REL_OPERAND)
+  local renderGm = unwrapCall(tail + RENDER_GM_REL_OPERAND + 4 + core.readInteger(tail + RENDER_GM_REL_OPERAND))
   if (core.readByte(tail - 10) & 0xFF) ~= 0xB9 or (core.readByte(tail - 5) & 0xFF) ~= 0xE8
       or (core.readByte(renderGm + RENDER_GM_BLIT_CALL) & 0xFF) ~= 0xE8 then
     error("the game's overlay drawing is not the one this module knows")
@@ -1953,22 +2032,7 @@ function startup.installDrawing(config)
   values.MAX_BUILDINGS = MAX_BUILDINGS
   values.ROOF_SHOWN = core.allocate(MAX_BUILDINGS * 4, true)
   values.HIDE_UNITS = setting(config, "drawing", "hide_units") and 1 or 0
-  -- diagnostics: how far units on buildings get in the cover chain, logged every DIAG_EVERY
-  -- frames while any are seen (DIAG: noted, hidden, strips over, snapshots, marked, redrawn, frames)
-  values.DIAG = core.allocate(64, true)
-  values.DIAG_EVERY = 600
-  local diagLines = 0
-  values.DIAG_LUA = luaFunction("the overlay diagnostics", function()
-    local c = {}
-    for k = 0, 9 do c[k] = core.readInteger(values.DIAG + 4 * k); core.writeInteger(values.DIAG + 4 * k, 0) end
-    if diagLines < 5 then
-      diagLines = diagLines + 1
-      log(INFO, string.format("cover diagnostics over %d frames: game pictures to strips %d, pieces with strips %d, "
-        .. "buildings checked for units %d, units marked %d, noted when drawn %d, hidden under roofs %d, "
-        .. "with strips over them %d, snapshots %d, redrawn %d",
-        c[6], c[8], c[7], c[9], c[4], c[0], c[1], c[2], c[3], c[5]))
-    end
-  end)
+  values.COVER_UNITS = setting(config, "drawing", "cover_units") and 1 or 0
   local start = scan(AOB_FRAME_START, "the start of the map drawing")
   values.MOUSE_X = core.readInteger(start + FRAME_START_MOUSE_X)
   values.MOUSE_Y = core.readInteger(start + FRAME_START_MOUSE_Y)
@@ -2025,6 +2089,10 @@ function startup.installDrawing(config)
       values.MARK_UNITS = 0
       local beforeSorting = #patches
       local sortOk, sortProblem = pcall(function()
+        if values.COVER_UNITS == 0 and values.HIDE_UNITS == 0 and values.FLAGS_ON_TOP == 0 then
+          values.MARKED, values.MARK_B = 0, 0
+          return
+        end
         local queue = scan("83 C0 FF 83 F8 04 0F 87 ? ? ? ? 56 FF 24 85", "where the map queues a unit")
         local note = scan("83 7C 24 18 FF 75 ? 8B 54 24 14 85 D2 7D", "where the map draws a unit")
         local done = scan("8B 44 24 2C 83 C0 01 3B 44 24 20 89 44 24 2C 0F 8C ? ? ? ? 5F 5E 5D 5B 83 C4 24",
@@ -2063,7 +2131,6 @@ function startup.installDrawing(config)
         u.CALL_COUNT = values.CALL_COUNT
         u.HIDE_BACK = setting(config, "drawing", "back_flag_behind") and 1 or 0
         u.MAX_TILES = 80400
-        u.BUILDING_LAYER = (orientation - 0x55489C + 0x2029B0) & 0xFFFFFFFF
         local mapUnitsDone = 0
         if values.FLAGS_ON_TOP == 1 then
           mapUnitsDone = scan(strips.AOB_MAP_UNITS_DONE, "where the map is done with its units")
@@ -2099,36 +2166,45 @@ function startup.installDrawing(config)
             0x90, 0x90, 0x90, 0x90, 0x90 })
           values.FLAG_DRAW_HOOK = flagDraw
           -- the entity pass: its picture calls go through a stub that holds flags back
-          local pass = scan(strips.AOB_ENTITY_PASS, "the map's entity drawing")
-          local routines = { [u.PIC_ALPHA] = 7, [u.PIC_BLEND] = 5, [u.PIC_PLAIN] = 4 }
-          local hooked = 0
-          local address = pass
-          while address < pass + strips.ENTITY_PASS_SIZE do
-            if (core.readByte(address) & 0xFF) == 0xE8 then
-              local target = (address + 5 + core.readInteger(address + 1)) & 0xFFFFFFFF
-              local args = routines[target]
-              if args ~= nil then
-                local stub = assemble(strips.ENTITY_CALL_SCRIPT, { TARGET = target, ARGS = args,
-                  CALLS = u.CALLS, CALL_COUNT = u.CALL_COUNT, CALL_SIZE = u.CALL_SIZE, CALL_MAX = u.CALL_MAX,
-                  SPRITE_GLOBAL = u.SPRITE_GLOBAL, OWNER_GLOBAL = u.OWNER_GLOBAL, HIDE_BACK = u.HIDE_BACK,
-                  MAX_TILES = u.MAX_TILES, BUILDING_LAYER = u.BUILDING_LAYER, MAX_BUILDINGS = MAX_BUILDINGS,
-                  FRAME = values.FRAME, MARKED = values.MARKED, ENTITIES = core.readInteger(pass + 3) - 0x1A,
-                  ENTITY_SPAN = 3000 * 0xE8, BUILDING_SIZE = BUILDING_SIZE, BUILDINGS = values.BUILDINGS,
-                  B_X = B_X, B_Y = B_Y, B_SIZE = B_SIZE, MAP_ROTATION = values.MAP_ORIENTATION,
-                  BUILDINGS = values.BUILDINGS })
-                stage(address + 1, { bytesOf(stub - (address + 5)) })
-                hooked = hooked + 1
-                address = address + 4
+          local layerOk, buildingLayer, entitySpan = pcall(function()
+            -- the entity slot search: the slots' count (+12: 3000, 6000 in Extreme)
+            local slots = scan("53 55 8B D9 56 8B 73 08 33 ED 81 FE ? ? ? ? 7D 2F 8B C6 69 C0 E8 00 00 00 "
+              .. "8D 44 18 3C 8B FF 66 39 28 74 1C 81 FE ? ? ? ? 0F 8D BF 00 00 00", "the entity slots")
+            return startup.findBuildingLayer(), core.readInteger(slots + 12) * 0xE8
+          end)
+          if not layerOk then
+            log(ERROR, "Keep flag draw ordering for overlays is off: " .. tostring(buildingLayer))
+          else
+            local pass = scan(strips.AOB_ENTITY_PASS, "the map's entity drawing")
+            local routines = { [u.PIC_ALPHA] = 7, [u.PIC_BLEND] = 5, [u.PIC_PLAIN] = 4 }
+            local hooked = 0
+            local address = pass
+            while address < pass + strips.ENTITY_PASS_SIZE do
+              if (core.readByte(address) & 0xFF) == 0xE8 then
+                local target = (address + 5 + core.readInteger(address + 1)) & 0xFFFFFFFF
+                local args = routines[unwrapCall(target)]
+                if args ~= nil then
+                  local stub = assemble(strips.ENTITY_CALL_SCRIPT, { TARGET = target, ARGS = args,
+                    CALLS = u.CALLS, CALL_COUNT = u.CALL_COUNT, CALL_SIZE = u.CALL_SIZE, CALL_MAX = u.CALL_MAX,
+                    SPRITE_GLOBAL = u.SPRITE_GLOBAL, OWNER_GLOBAL = u.OWNER_GLOBAL, HIDE_BACK = u.HIDE_BACK,
+                    MAX_TILES = u.MAX_TILES, BUILDING_LAYER = buildingLayer, MAX_BUILDINGS = MAX_BUILDINGS,
+                    FRAME = values.FRAME, MARKED = values.MARKED, ENTITIES = core.readInteger(pass + 3) - 0x1A,
+                    ENTITY_SPAN = entitySpan, BUILDING_SIZE = BUILDING_SIZE, BUILDINGS = values.BUILDINGS,
+                    B_X = B_X, B_Y = B_Y, B_SIZE = B_SIZE, MAP_ROTATION = values.MAP_ORIENTATION })
+                  stage(address + 1, { bytesOf(stub - (address + 5)) })
+                  hooked = hooked + 1
+                  address = address + 4
+                end
               end
+              address = address + 1
             end
-            address = address + 1
-          end
-          if hooked == 0 then
-            log(ERROR, "Keep flag draw ordering for overlays is off.")
-            log(WARNING, "flags on keeps may still show behind overlays (entity drawing not found)")
+            if hooked == 0 then
+              log(ERROR, "Keep flag draw ordering for overlays is off.")
+              log(WARNING, "flags on keeps may still show behind overlays (entity drawing not found)")
+            end
           end
         end
-        core.writeInteger(values.LOG_OFF, 0)
+        core.writeInteger(values.LOG_OFF, values.COVER_UNITS == 1 and 0 or 1)
       end)
       if not sortOk then
         for index = #patches, beforeSorting + 1, -1 do patches[index] = nil end
@@ -2142,7 +2218,7 @@ function startup.installDrawing(config)
       if not onTopOk then
         for index = #patches, beforeOnTop + 1, -1 do patches[index] = nil end
         values.GOODS, values.GOODS_PIECE = 0, 0
-        log(WARNING, "granary goods and building health bars may show behind overlays: " .. tostring(onTopProblem))
+        log(ERROR, "Drawing granary and armory goods and the health bar over overlays is off: " .. tostring(onTopProblem))
       end
       local tileHook = assemble(strips.TILE_SCRIPT, values)
       stage(piece + strips.TILE_HOOK,
@@ -2288,6 +2364,10 @@ return {
   disable = function(self, config) end,
   registerOverlaySource = startup.registerOverlaySource,
   getGoodsMark = function(self) return startup.getGoodsMark() end,
+  -- for a module that put `wrapper` in place of game calls to `routine`
+  registerCallWrapper = function(self, wrapper, routine)
+    wrappedCalls[wrapper & 0xFFFFFFFF] = routine & 0xFFFFFFFF
+  end,
 }, {
   public = { "registerOverlaySource", "getGoodsMark" },
 }

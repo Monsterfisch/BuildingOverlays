@@ -10,6 +10,8 @@ drawing_group: 叠加层绘制
 drawing_group_descr: 控制叠加层、部队和旗帜的绘制方式。
 tile_by_tile: 在前景建筑后方绘制叠加层
 tile_by_tile_tooltip: 前方的城墙和建筑可正常遮挡后方的叠加层。
+cover_units: 遮挡建筑上方和后方的部队
+cover_units_tooltip: 塔楼顶部、城门和叠加层会绘制在位于其上方或后方的部队之前。关闭时，部队像原版游戏一样显示在其上方。
 hide_units: 隐藏屋顶下的部队
 hide_units_tooltip: 屋顶下的部队会被隐藏；穿过城门的单位仍然可见。
 flags_on_top: 在覆盖层前方显示旗帜

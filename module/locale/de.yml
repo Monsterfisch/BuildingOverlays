@@ -10,6 +10,8 @@ drawing_group: Overlay-Darstellung
 drawing_group_descr: Steuere, wie Overlays, Truppen und Flaggen gezeichnet werden.
 tile_by_tile: Overlays hinter vorderen Gebäuden zeichnen
 tile_by_tile_tooltip: Vordere Mauern und Gebäude können dahinterliegende Overlays verdecken.
+cover_units: Truppen auf und hinter Gebäuden verdecken
+cover_units_tooltip: Turmspitzen, Tore und Overlays werden über Truppen gezeichnet, die auf oder hinter ihnen stehen. Ausgeschaltet werden Truppen wie im Spiel darüber angezeigt.
 hide_units: Truppen unter Dächern verbergen
 hide_units_tooltip: Truppen unter Dächern werden verborgen. Einheiten, die durch Tore ziehen, bleiben sichtbar.
 flags_on_top: Flaggen vor den Overlays anzeigen

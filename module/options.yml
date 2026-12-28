@@ -55,6 +55,15 @@ options:
       type: boolean
       value: false
     header: '{{tile_by_tile}}'
+  - url: building-overlays.drawing.cover_units
+    name: building-overlays-drawing-cover-units
+    text: '{{cover_units_tooltip}}'
+    enabled: building-overlays.drawing.tile_by_tile
+    display: UCP2Switch
+    contents:
+      type: boolean
+      value: false
+    header: '{{cover_units}}'
   - url: building-overlays.drawing.hide_units
     name: building-overlays-drawing-hide-units
     text: '{{hide_units_tooltip}}'

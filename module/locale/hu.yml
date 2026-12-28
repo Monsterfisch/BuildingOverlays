@@ -10,6 +10,8 @@ drawing_group: Rátétek kirajzolása
 drawing_group_descr: Szabályozza a rátétek, csapatok és zászlók kirajzolását.
 tile_by_tile: Rátétek kirajzolása az elöl lévő épületek mögé
 tile_by_tile_tooltip: Az elöl lévő falak és épületek eltakarhatják a mögöttük lévő rátéteket.
+cover_units: Épületeken és mögöttük álló csapatok takarása
+cover_units_tooltip: A toronytetők, kapuk és rátétek a rajtuk vagy mögöttük álló csapatok fölé rajzolódnak ki. Kikapcsolva a csapatok a játékhoz hasonlóan fölöttük jelennek meg.
 hide_units: Csapatok elrejtése tetők alatt
 hide_units_tooltip: A tetők alatti csapatok rejtve maradnak. A kapukon áthaladó egységek láthatók maradnak.
 flags_on_top: Zászlók megjelenítése a fedőképek előtt

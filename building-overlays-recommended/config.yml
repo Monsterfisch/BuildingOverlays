@@ -19,6 +19,9 @@ config-sparse:
           tile_by_tile:
             contents:
               suggested-value: true
+          cover_units:
+            contents:
+              suggested-value: true
           hide_units:
             contents:
               suggested-value: true
