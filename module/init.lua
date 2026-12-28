@@ -910,6 +910,17 @@ startup.DOOR_CALLS = {
   "CD 52 50 6A 36 B9 ? ? ? ? E8 ? ? ? ? 8B 86 ? ? ? ? 85 C0 0F 84 ? ? ? ? 83 C7 84 57 83 C5 31",
   "03 D5 52 51 50 B9 ? ? ? ? E8 ? ? ? ? 66 83 BE ? ? ? ? 31 75 0A B9 ? ? ? ? E8 ? ? ? ? 5F 5E",
 }
+-- Interface and Visual Fixes is active with tower-door-height on (the options UCP hands it)
+function startup.doorHeightOn()
+  if not (modules and modules["interface-visual-fixes"]) or type(configFinal) ~= "table" then return false end
+  for key, options in pairs(configFinal) do
+    if type(key) == "string" and key:match("^interface%-visual%-fixes%-%d") and type(options) == "table"
+        and options["tower-door-height"] == true then
+      return true
+    end
+  end
+  return false
+end
 function startup.resolveDoorCalls(target, renderCore, renderGm)
   local sites = {}
   for _, pattern in ipairs(startup.DOOR_CALLS) do
@@ -1001,10 +1012,18 @@ local function installSites(tail, renderGm, values, prepareVanillaOverlays)
   local doorSites, doorTarget
   local found, patches, recordsBySite = {}, {}, {}
   -- Interface and Visual Fixes checks the game's five tower-door calls when it installs and then
-  -- redirects them: with it active, they are wrapped once every module has installed
+  -- redirects them: with its tower-door-height on, they are wrapped once every module has installed
   local lateDoors, late = {}, {}
-  if modules and modules["interface-visual-fixes"] then
-    for _, pattern in ipairs(startup.DOOR_CALLS) do lateDoors[scan(pattern, "a tower-door call") + 10] = true end
+  if startup.doorHeightOn() then
+    for _, pattern in ipairs(startup.DOOR_CALLS) do
+      local ok, site = pcall(scan, pattern, "a tower-door call")
+      if not ok then
+        lateDoors = {}
+        log(ERROR, "Tower doors with Interface and Visual Fixes are off: " .. tostring(site))
+        break
+      end
+      lateDoors[site + 10] = true
+    end
   end
   for _, range in ipairs({ { f2, f2End }, { f1, tail } }) do
     local address = range[1]
