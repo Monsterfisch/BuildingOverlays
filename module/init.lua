@@ -485,9 +485,18 @@ local function readOperand(base, site, purpose)
   return core.readInteger(base + site[1] + #site[2])
 end
 
+-- Game calls another module wrapped before this module installs (Map Weather's night):
+-- wrapper -> the routine the call went to. Sites are told apart by that routine; their calls keep
+-- going through the wrapper.
+local wrappedCalls = {}
+
+local function unwrapCall(target)
+  return wrappedCalls[target & 0xFFFFFFFF] or target
+end
+
 local function readCallTarget(base, offset, purpose)
   expectBytes(base + offset, { 0xE8 }, purpose)
-  return base + offset + 5 + core.readInteger(base + offset + 1)
+  return unwrapCall(base + offset + 5 + core.readInteger(base + offset + 1))
 end
 
 local function readFile(folder, name)
@@ -995,7 +1004,7 @@ local function installSites(tail, renderGm, values, prepareVanillaOverlays)
     while address <= range[2] - 5 do
       if (core.readByte(address) & 0xFF) == 0xE8 then
         local target = (address + 5 + core.readInteger(address + 1)) & 0xFFFFFFFF
-        local kind = targets[target]
+        local kind = targets[unwrapCall(target)]
         if kind == nil and (target < imageStart or target > imageEnd)
             and (core.readByte(address - 5) & 0xFF) == 0xB9
             and (core.readInteger(address - 4) & 0xFFFFFFFF) == values.RENDER_CORE then
@@ -1913,7 +1922,7 @@ function startup.installDrawing(config)
   local typeDisplacement = core.readInteger(tail + TYPE_DISPLACEMENT_OPERAND)
   local renderCore = core.readInteger(tail + CORE_OPERAND)
   local selected = readOperand(tail, TAIL_SELECTED, "the selected building")
-  local renderGm = tail + RENDER_GM_REL_OPERAND + 4 + core.readInteger(tail + RENDER_GM_REL_OPERAND)
+  local renderGm = unwrapCall(tail + RENDER_GM_REL_OPERAND + 4 + core.readInteger(tail + RENDER_GM_REL_OPERAND))
   if (core.readByte(tail - 10) & 0xFF) ~= 0xB9 or (core.readByte(tail - 5) & 0xFF) ~= 0xE8
       or (core.readByte(renderGm + RENDER_GM_BLIT_CALL) & 0xFF) ~= 0xE8 then
     error("the game's overlay drawing is not the one this module knows")
@@ -2107,7 +2116,12 @@ function startup.installDrawing(config)
             0x90, 0x90, 0x90, 0x90, 0x90 })
           values.FLAG_DRAW_HOOK = flagDraw
           -- the entity pass: its picture calls go through a stub that holds flags back
-          local layerOk, buildingLayer = pcall(startup.findBuildingLayer)
+          local layerOk, buildingLayer, entitySpan = pcall(function()
+            -- the entity slot search: the slots' count (+12: 3000, 6000 in Extreme)
+            local slots = scan("53 55 8B D9 56 8B 73 08 33 ED 81 FE ? ? ? ? 7D 2F 8B C6 69 C0 E8 00 00 00 "
+              .. "8D 44 18 3C 8B FF 66 39 28 74 1C 81 FE ? ? ? ? 0F 8D BF 00 00 00", "the entity slots")
+            return startup.findBuildingLayer(), core.readInteger(slots + 12) * 0xE8
+          end)
           if not layerOk then
             log(ERROR, "Keep flag draw ordering for overlays is off: " .. tostring(buildingLayer))
           else
@@ -2118,14 +2132,14 @@ function startup.installDrawing(config)
             while address < pass + strips.ENTITY_PASS_SIZE do
               if (core.readByte(address) & 0xFF) == 0xE8 then
                 local target = (address + 5 + core.readInteger(address + 1)) & 0xFFFFFFFF
-                local args = routines[target]
+                local args = routines[unwrapCall(target)]
                 if args ~= nil then
                   local stub = assemble(strips.ENTITY_CALL_SCRIPT, { TARGET = target, ARGS = args,
                     CALLS = u.CALLS, CALL_COUNT = u.CALL_COUNT, CALL_SIZE = u.CALL_SIZE, CALL_MAX = u.CALL_MAX,
                     SPRITE_GLOBAL = u.SPRITE_GLOBAL, OWNER_GLOBAL = u.OWNER_GLOBAL, HIDE_BACK = u.HIDE_BACK,
                     MAX_TILES = u.MAX_TILES, BUILDING_LAYER = buildingLayer, MAX_BUILDINGS = MAX_BUILDINGS,
                     FRAME = values.FRAME, MARKED = values.MARKED, ENTITIES = core.readInteger(pass + 3) - 0x1A,
-                    ENTITY_SPAN = 3000 * 0xE8, BUILDING_SIZE = BUILDING_SIZE, BUILDINGS = values.BUILDINGS,
+                    ENTITY_SPAN = entitySpan, BUILDING_SIZE = BUILDING_SIZE, BUILDINGS = values.BUILDINGS,
                     B_X = B_X, B_Y = B_Y, B_SIZE = B_SIZE, MAP_ROTATION = values.MAP_ORIENTATION })
                   stage(address + 1, { bytesOf(stub - (address + 5)) })
                   hooked = hooked + 1
@@ -2300,6 +2314,10 @@ return {
   disable = function(self, config) end,
   registerOverlaySource = startup.registerOverlaySource,
   getGoodsMark = function(self) return startup.getGoodsMark() end,
+  -- for a module that put `wrapper` in place of game calls to `routine`
+  registerCallWrapper = function(self, wrapper, routine)
+    wrappedCalls[wrapper & 0xFFFFFFFF] = routine & 0xFFFFFFFF
+  end,
 }, {
   public = { "registerOverlaySource", "getGoodsMark" },
 }
